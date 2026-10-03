@@ -1,0 +1,6 @@
+services:
+  api-target:
+    build: ./api-target
+    container_name: surfacelens-target
+    ports:
+      - "8000:8000"

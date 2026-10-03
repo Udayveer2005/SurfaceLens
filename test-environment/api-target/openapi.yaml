@@ -1,0 +1,46 @@
+openapi: 3.0.3
+info:
+  title: Demo Shop API
+  version: "1.0"
+paths:
+  /api/users:
+    get:
+      summary: List users
+      responses:
+        "200":
+          description: OK
+  /api/users/{id}:
+    get:
+      summary: Get one user
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: OK
+  /api/orders:
+    get:
+      summary: List orders
+      responses:
+        "200":
+          description: OK
+    post:
+      summary: Create an order
+      responses:
+        "200":
+          description: OK
+  /api/products:
+    get:
+      summary: List products
+      responses:
+        "200":
+          description: OK
+  /api/reports:
+    get:
+      summary: List reports
+      responses:
+        "200":
+          description: OK
