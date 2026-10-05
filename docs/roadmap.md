@@ -14,9 +14,9 @@ Window: about 12 weeks, 3 members. Owners: M1 = discovery, M2 = analysis (OpenAP
 - Nobody commits directly to `main`. Issue, then feature branch, then PR, then review, then merge.
 
 ## Status snapshot
-Done: repo, venv, structure, Finding model, path helpers, tests, Docker test target, ground-truth answer key.
-In progress: HTTP probe.
-Next: JS extractor, crawler, then hand-off of fixtures to M2 and M3.
+Done: repo, venv, structure, Finding model, path helpers, tests, Docker test target, ground-truth answer key, HTTP probe, JS extractor.
+In progress: None.
+Next: Playwright crawler, then hand-off of fixtures to M2 and M3.
 
 ---
 
@@ -40,16 +40,16 @@ Next: JS extractor, crawler, then hand-off of fixtures to M2 and M3.
 - [ ] Update ground-truth.md for every new endpoint
 
 ## Phase 2: Basic discovery (M1)
-- [ ] HTTP probe: request candidate paths, output `Finding` objects with status and evidence
-- [ ] Record the HTTP method per finding, and keep 401/403 responses (do not keep only 200)
+- [x] HTTP probe: request candidate paths, output `Finding` objects with status and evidence
+- [x] Record the HTTP method per finding, and keep 401/403 responses (do not keep only 200)
 - [ ] Scope guard: allowlist of authorized targets, refuse anything else
 - [ ] DNS collector with dnspython (low value on localhost, so do it last)
 - [ ] Save sample output to `tests/fixtures/` for M2 and M3
 - Done when: probe output matches ground-truth.md for every path in its seed list.
 
 ## Phase 3: Application discovery (M1, M2 reviews)
-- [ ] JS extractor: find API paths in JavaScript text (plain strings first)
-- [ ] Handle paths built from variables (`API_BASE + "/mobile/settings"`)
+- [x] JS extractor: find API paths in JavaScript text (plain strings first)
+- [x] Handle paths built from variables (`API_BASE + "/mobile/settings"`)
 - [ ] Playwright crawler: load pages, capture network requests and JS files
 - [ ] Verify discovered candidates by probing them (confirms live vs dead references)
 - Done when: all JS-only endpoints are found and `/api/promo/banner` is reported as a dead reference, not a live API.
