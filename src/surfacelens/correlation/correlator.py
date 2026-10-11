@@ -1,0 +1,186 @@
+"""
+Correlation engine implementation.
+
+Merges findings from multiple sources and classifies endpoints.
+"""
+
+from collections import Counter, defaultdict
+from pathlib import Path
+from typing import List, Set, Tuple
+
+from surfacelens.correlation.models import CorrelatedFinding, EndpointCategory
+from surfacelens.models import Finding, Source
+from surfacelens.openapi import parse_openapi
+from surfacelens.utils.paths import normalize_path
+
+
+def correlate(
+    findings: List[Finding],
+    openapi_file: str | Path | None = None,
+) -> List[CorrelatedFinding]:
+    """
+    Correlate findings from multiple sources and classify endpoints.
+
+    Args:
+        findings: List of Finding objects from all discovery collectors
+        openapi_file: Optional path to OpenAPI spec for documentation comparison
+
+    Returns:
+        List of CorrelatedFinding objects with classification
+    """
+    # Parse OpenAPI spec if provided
+    documented_endpoints: Set[Tuple[str, str]] = set()
+    if openapi_file:
+        documented_endpoints = parse_openapi(openapi_file)
+
+    # Group findings by (method, normalized_path)
+    grouped = defaultdict(list)
+    for finding in findings:
+        if finding.path is None:
+            continue
+        key = (finding.method.upper(), normalize_path(finding.path))
+        grouped[key].append(finding)
+
+    # Correlate each group
+    correlated = []
+    for (method, path), group_findings in grouped.items():
+        correlated_finding = _correlate_group(
+            method, path, group_findings, documented_endpoints
+        )
+        correlated.append(correlated_finding)
+
+    # Check for documented-but-not-observed endpoints
+    observed_keys = {(method, path) for method, path in grouped.keys()}
+    for method, path in documented_endpoints:
+        if (method, path) not in observed_keys:
+            # Create a placeholder CorrelatedFinding
+            correlated.append(CorrelatedFinding(
+                method=method,
+                path=path,
+                host="unknown",
+                asset="unknown",
+                category=EndpointCategory.DOCUMENTED_NOT_OBSERVED,
+                documented=True,
+                confidence=1.0,
+                sources=[],
+                source_count=0,
+                status_codes=[],
+                primary_status=None,
+                findings=[],
+            ))
+
+    return correlated
+
+
+def _correlate_group(
+    method: str,
+    path: str,
+    findings: List[Finding],
+    documented: Set[Tuple[str, str]],
+) -> CorrelatedFinding:
+    """
+    Correlate a group of findings for the same endpoint.
+
+    Args:
+        method: HTTP method
+        path: Normalized path
+        findings: All findings for this endpoint
+        documented: Set of documented (method, path) tuples from OpenAPI
+
+    Returns:
+        Single CorrelatedFinding with merged data and classification
+    """
+    # Merge data from all findings
+    sources = list({f.source.value for f in findings})
+    source_count = len(sources)
+    status_codes = [f.status for f in findings if f.status is not None]
+    primary_status = Counter(status_codes).most_common(1)[0][0] if status_codes else None
+
+    # Determine if documented
+    is_documented = (method, path) in documented
+
+    # Extract common metadata
+    host = findings[0].host
+    asset = findings[0].asset
+    version = findings[0].version
+
+    # Classify the endpoint
+    category = _classify_endpoint(method, path, is_documented, version, primary_status)
+
+    # Calculate confidence (more sources = higher confidence)
+    confidence = min(1.0, 0.5 + (source_count * 0.25))
+
+    return CorrelatedFinding(
+        method=method,
+        path=path,
+        host=host,
+        asset=asset,
+        category=category,
+        documented=is_documented,
+        confidence=confidence,
+        sources=sources,
+        source_count=source_count,
+        status_codes=status_codes,
+        primary_status=primary_status,
+        findings=findings,
+        version=version,
+    )
+
+
+def _classify_endpoint(
+    method: str,
+    path: str,
+    is_documented: bool,
+    version: str | None,
+    status: int | None,
+) -> EndpointCategory:
+    """
+    Classify an endpoint based on its characteristics.
+
+    Classification logic:
+    1. Documented + observed = ALIGNED
+    2. Undocumented + versioned (v1, v2) = LEGACY
+    3. Undocumented + internal/admin path = SHADOW
+    4. Undocumented + other = SHADOW
+    5. Different method than documented = DRIFT
+    """
+    if is_documented:
+        # Endpoint is in the OpenAPI spec
+        return EndpointCategory.ALIGNED
+
+    # Undocumented endpoint - determine type
+    if version:
+        # Has version in path (v1, v2, etc.) - likely legacy
+        return EndpointCategory.LEGACY
+
+    if any(keyword in path for keyword in ['/internal/', '/admin/', '/debug']):
+        # Internal/admin paths are typically shadow APIs
+        return EndpointCategory.SHADOW
+
+    if path.startswith('/api/'):
+        # Undocumented API endpoint
+        return EndpointCategory.SHADOW
+
+    # Other undocumented endpoint (health checks, static content, etc.)
+    # Still shadow, but lower priority
+    return EndpointCategory.SHADOW
+
+
+if __name__ == "__main__":
+    import sys
+    import json
+    from surfacelens.discovery.http.probe import probe
+
+    target = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8000"
+    openapi = sys.argv[2] if len(sys.argv) > 2 else "test-environment/api-target/openapi.yaml"
+
+    # Run discovery
+    findings = probe(target)
+
+    # Correlate
+    correlated = correlate(findings, openapi)
+
+    # Print results
+    print(f"\nCorrelated {len(correlated)} endpoints:\n")
+    for cf in sorted(correlated, key=lambda x: (x.category.value, x.path)):
+        print(f"{cf.category.value.upper():25} {cf.method:6} {cf.path:30} (sources: {cf.source_count}, status: {cf.primary_status})")

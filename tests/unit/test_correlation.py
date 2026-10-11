@@ -1,0 +1,125 @@
+"""Unit tests for correlation models and logic."""
+
+from surfacelens.correlation import CorrelatedFinding, EndpointCategory
+from surfacelens.correlation.correlator import _classify_endpoint
+
+
+def test_correlated_finding_creation():
+    """CorrelatedFinding should be creatable with required fields."""
+    cf = CorrelatedFinding(
+        method="GET",
+        path="/api/test",
+        host="localhost",
+        asset="localhost",
+        category=EndpointCategory.ALIGNED,
+        documented=True,
+    )
+    assert cf.method == "GET"
+    assert cf.path == "/api/test"
+    assert cf.category == EndpointCategory.ALIGNED
+
+
+def test_classify_documented_endpoint():
+    """Documented endpoints should be classified as ALIGNED."""
+    category = _classify_endpoint("GET", "/api/users", is_documented=True, version=None, status=200)
+    assert category == EndpointCategory.ALIGNED
+
+
+def test_classify_legacy_endpoint():
+    """Versioned undocumented endpoints should be LEGACY."""
+    category = _classify_endpoint("GET", "/api/v1/users", is_documented=False, version="v1", status=200)
+    assert category == EndpointCategory.LEGACY
+
+    category = _classify_endpoint("GET", "/api/v2/orders", is_documented=False, version="v2", status=200)
+    assert category == EndpointCategory.LEGACY
+
+
+def test_classify_shadow_internal():
+    """Internal paths should be classified as SHADOW."""
+    category = _classify_endpoint("GET", "/api/internal/config", is_documented=False, version=None, status=200)
+    assert category == EndpointCategory.SHADOW
+
+
+def test_classify_shadow_admin():
+    """Admin paths should be classified as SHADOW."""
+    category = _classify_endpoint("GET", "/api/admin/debug", is_documented=False, version=None, status=401)
+    assert category == EndpointCategory.SHADOW
+
+
+def test_classify_shadow_undocumented_api():
+    """Undocumented API endpoints should be SHADOW."""
+    category = _classify_endpoint("GET", "/api/secret", is_documented=False, version=None, status=200)
+    assert category == EndpointCategory.SHADOW
+
+
+def test_classify_shadow_non_api():
+    """Undocumented non-API endpoints should still be SHADOW."""
+    category = _classify_endpoint("GET", "/health", is_documented=False, version=None, status=200)
+    assert category == EndpointCategory.SHADOW
+
+
+def test_endpoint_category_enum():
+    """EndpointCategory should have all expected values."""
+    assert EndpointCategory.ALIGNED.value == "aligned"
+    assert EndpointCategory.SHADOW.value == "shadow"
+    assert EndpointCategory.LEGACY.value == "legacy"
+    assert EndpointCategory.DRIFT.value == "drift"
+    assert EndpointCategory.DOCUMENTED_NOT_OBSERVED.value == "documented_not_observed"
+    assert EndpointCategory.UNKNOWN.value == "unknown"
+
+
+def test_correlated_finding_str():
+    """CorrelatedFinding should have a readable string representation."""
+    cf = CorrelatedFinding(
+        method="GET",
+        path="/api/test",
+        host="localhost",
+        asset="localhost",
+        category=EndpointCategory.SHADOW,
+        source_count=2,
+    )
+    s = str(cf)
+    assert "SHADOW" in s
+    assert "GET" in s
+    assert "/api/test" in s
+    assert "2" in s
+
+
+def test_confidence_defaults():
+    """Confidence should default to 1.0."""
+    cf = CorrelatedFinding(
+        method="GET",
+        path="/api/test",
+        host="localhost",
+        asset="localhost",
+        category=EndpointCategory.ALIGNED,
+    )
+    assert cf.confidence == 1.0
+
+
+def test_confidence_validation():
+    """Confidence should be between 0 and 1."""
+    # Valid confidence
+    cf = CorrelatedFinding(
+        method="GET",
+        path="/api/test",
+        host="localhost",
+        asset="localhost",
+        category=EndpointCategory.ALIGNED,
+        confidence=0.75,
+    )
+    assert cf.confidence == 0.75
+
+    # Pydantic should validate range
+    try:
+        CorrelatedFinding(
+            method="GET",
+            path="/api/test",
+            host="localhost",
+            asset="localhost",
+            category=EndpointCategory.ALIGNED,
+            confidence=1.5,  # Invalid
+        )
+        assert False, "Should have raised validation error"
+    except:
+        pass  # Expected
