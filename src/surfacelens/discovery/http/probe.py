@@ -31,6 +31,11 @@ def probe(base_url: str, paths: list[str] | None = None, timeout: float = 5.0) -
             if response.status_code == 404:
                 continue
 
+            # Skip HTML responses (SPA fallback or static pages, not APIs)
+            content_type = response.headers.get("content-type", "").lower()
+            if "text/html" in content_type:
+                continue
+
             path = normalize_path(p)
             findings.append(
                 Finding(

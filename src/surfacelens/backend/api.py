@@ -63,6 +63,7 @@ class FindingResponse(BaseModel):
     status_codes: List[int]
     primary_status: Optional[int]
     version: Optional[str]
+    target_url: str  # Add target URL for dashboard to use in cURL generation
 
 
 class ScanResultResponse(BaseModel):
@@ -236,6 +237,7 @@ def get_scan_results(scan_id: str, category: Optional[str] = None):
             status_codes=f.status_codes,
             primary_status=f.primary_status,
             version=f.version,
+            target_url=scan["target_url"],
         )
         for f in findings
     ]
