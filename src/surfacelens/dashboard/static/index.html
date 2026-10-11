@@ -1,0 +1,956 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SurfaceLens — API Visibility & Shadow Detection</title>
+  <!-- Tailwind CSS & Inter Font -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            brand: {
+              50: '#eef2ff',
+              400: '#818cf8',
+              500: '#6366f1',
+              600: '#4f46e5',
+            },
+            surface: {
+              bg: '#0B0F19',
+              card: '#111827',
+              border: 'rgba(255, 255, 255, 0.08)',
+              subtle: '#1F2937',
+            }
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    body {
+      background-color: #0B0F19;
+      color: #E2E8F0;
+      font-family: 'Inter', sans-serif;
+    }
+    .glass-card {
+      background: rgba(17, 24, 39, 0.7);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      box-shadow: 0 4px 20px -2px rgba(0, 0, 0, 0.5);
+    }
+    .glass-card-hover {
+      transition: all 0.2s ease-in-out;
+    }
+    .glass-card-hover:hover {
+      border-color: rgba(99, 102, 241, 0.3);
+      transform: translateY(-2px);
+      box-shadow: 0 8px 30px -4px rgba(99, 102, 241, 0.15);
+    }
+    .scan-pulse {
+      animation: pulse-glow 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+    }
+    @keyframes pulse-glow {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.6; transform: scale(1.05); }
+    }
+    /* Custom scrollbar */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0B0F19; }
+    ::-webkit-scrollbar-thumb { background: #1F2937; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #374151; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col antialiased selection:bg-indigo-500 selection:text-white">
+
+  <!-- Top Navigation -->
+  <header class="sticky top-0 z-40 border-b border-surface-border bg-[#0B0F19]/80 backdrop-blur-md">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+      <div class="flex items-center space-x-3">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-tr from-indigo-600 via-indigo-500 to-cyan-400 flex items-center justify-center shadow-lg shadow-indigo-500/25">
+          <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/>
+          </svg>
+        </div>
+        <div>
+          <span class="text-lg font-bold tracking-tight text-white flex items-center gap-1.5">
+            Surface<span class="text-indigo-400">Lens</span>
+            <span class="text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">v0.1.0</span>
+          </span>
+          <p class="text-[11px] text-slate-400 -mt-0.5">Shadow API Discovery & Visibility</p>
+        </div>
+      </div>
+
+      <!-- Center Status / Active Target -->
+      <div class="hidden md:flex items-center space-x-2 text-xs bg-slate-900/90 px-3 py-1.5 rounded-full border border-surface-border">
+        <span class="flex h-2 w-2 relative">
+          <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+          <span class="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+        </span>
+        <span class="text-slate-400 font-medium">Target:</span>
+        <span id="navTargetLabel" class="text-slate-200 font-mono font-medium">http://localhost:8000</span>
+      </div>
+
+      <!-- Action Buttons -->
+      <div class="flex items-center space-x-3">
+        <button id="refreshBtn" onclick="loadLatestScan()" class="p-2 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition" title="Refresh Scan Results">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+          </svg>
+        </button>
+        <button onclick="openScanModal()" class="inline-flex items-center px-4 py-2 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg shadow-indigo-600/30 hover:shadow-indigo-600/50 transition">
+          <svg class="w-3.5 h-3.5 mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"/>
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+          </svg>
+          Run New Scan
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Container -->
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex-1 w-full space-y-6">
+
+    <!-- Active Scanning Progress Banner (hidden by default) -->
+    <div id="scanningBanner" class="hidden glass-card p-4 rounded-xl border border-indigo-500/40 bg-indigo-950/30">
+      <div class="flex items-center justify-between">
+        <div class="flex items-center space-x-3">
+          <div class="w-8 h-8 rounded-lg bg-indigo-600 flex items-center justify-center text-white scan-pulse">
+            <svg class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
+              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+            </svg>
+          </div>
+          <div>
+            <h4 class="text-sm font-semibold text-white flex items-center gap-2">
+              Discovery & Correlation Scan in Progress...
+              <span id="scanElapsedTimer" class="font-mono text-xs text-indigo-300">0s</span>
+            </h4>
+            <p id="scanProgressMsg" class="text-xs text-indigo-200/80">Probing endpoints & extracting JavaScript API references...</p>
+          </div>
+        </div>
+        <span class="text-xs font-mono px-2.5 py-1 rounded bg-indigo-900/60 text-indigo-300 border border-indigo-500/30" id="currentScanIdBadge">ID: --</span>
+      </div>
+    </div>
+
+    <!-- Stat Tiles (KPI Row) -->
+    <div class="grid grid-cols-2 md:grid-cols-5 gap-3.5">
+      <!-- Total Observed -->
+      <div class="glass-card glass-card-hover p-4 rounded-xl">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-medium text-slate-400">Total Observed</span>
+          <span class="w-6 h-6 rounded-lg bg-slate-800 flex items-center justify-center text-slate-300 text-xs">🌐</span>
+        </div>
+        <div class="mt-2.5 flex items-baseline gap-2">
+          <span id="statTotal" class="text-2xl font-bold font-mono text-white tracking-tight">--</span>
+          <span class="text-[11px] text-slate-500">endpoints</span>
+        </div>
+        <div class="mt-2 text-[11px] text-slate-400 flex items-center gap-1">
+          <span>Active Target Surface</span>
+        </div>
+      </div>
+
+      <!-- Shadow APIs (Critical) -->
+      <div class="glass-card glass-card-hover p-4 rounded-xl border-rose-500/20 bg-rose-950/10">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-medium text-rose-300">Shadow APIs</span>
+          <span class="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse"></span>
+        </div>
+        <div class="mt-2.5 flex items-baseline gap-2">
+          <span id="statShadow" class="text-2xl font-bold font-mono text-rose-400 tracking-tight">--</span>
+          <span class="text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/30">High Risk</span>
+        </div>
+        <div class="mt-2 text-[11px] text-rose-300/70">Undocumented & Live</div>
+      </div>
+
+      <!-- Legacy Endpoints (Warning) -->
+      <div class="glass-card glass-card-hover p-4 rounded-xl border-amber-500/20 bg-amber-950/10">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-medium text-amber-300">Legacy Versions</span>
+          <span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
+        </div>
+        <div class="mt-2.5 flex items-baseline gap-2">
+          <span id="statLegacy" class="text-2xl font-bold font-mono text-amber-400 tracking-tight">--</span>
+          <span class="text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">Medium</span>
+        </div>
+        <div class="mt-2 text-[11px] text-amber-300/70">v1 / v2 Outdated Paths</div>
+      </div>
+
+      <!-- Aligned (Good) -->
+      <div class="glass-card glass-card-hover p-4 rounded-xl border-emerald-500/20 bg-emerald-950/10">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-medium text-emerald-300">Aligned Spec</span>
+          <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+        </div>
+        <div class="mt-2.5 flex items-baseline gap-2">
+          <span id="statAligned" class="text-2xl font-bold font-mono text-emerald-400 tracking-tight">--</span>
+          <span class="text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">Verified</span>
+        </div>
+        <div class="mt-2 text-[11px] text-emerald-300/70">Documented & Expected</div>
+      </div>
+
+      <!-- Documented Not Observed (Drift) -->
+      <div class="glass-card glass-card-hover p-4 rounded-xl border-slate-700">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-medium text-slate-400">Spec Gaps</span>
+          <span class="w-2.5 h-2.5 rounded-full bg-slate-500"></span>
+        </div>
+        <div class="mt-2.5 flex items-baseline gap-2">
+          <span id="statMissing" class="text-2xl font-bold font-mono text-slate-300 tracking-tight">--</span>
+          <span class="text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">In Spec</span>
+        </div>
+        <div class="mt-2 text-[11px] text-slate-400">Documented, Not Live (404)</div>
+      </div>
+    </div>
+
+    <!-- Charts & Analytics Section -->
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <!-- Donut Chart: API Surface Breakdown -->
+      <div class="glass-card p-5 rounded-xl lg:col-span-1 flex flex-col justify-between">
+        <div>
+          <div class="flex items-center justify-between mb-1">
+            <h3 class="text-sm font-semibold text-white flex items-center gap-2">
+              <span>API Surface Classification</span>
+            </h3>
+            <span class="text-[10px] font-mono text-slate-400">Ratio</span>
+          </div>
+          <p class="text-xs text-slate-400 mb-4">Breakdown of inventory vs shadow exposures</p>
+        </div>
+
+        <div class="relative flex items-center justify-center my-2 h-52">
+          <canvas id="categoryChart"></canvas>
+          <div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+            <span id="chartCenterNum" class="text-2xl font-bold font-mono text-white">--</span>
+            <span class="text-[10px] uppercase font-semibold text-slate-400 tracking-wider">Findings</span>
+          </div>
+        </div>
+
+        <!-- Custom Legend -->
+        <div class="grid grid-cols-2 gap-2 mt-4 text-xs pt-3 border-t border-surface-border">
+          <div class="flex items-center gap-2">
+            <span class="w-2.5 h-2.5 rounded-full bg-rose-500"></span>
+            <span class="text-slate-300">Shadow: <strong id="legendShadow" class="font-mono text-white">0</strong></span>
+          </div>
+          <div class="flex items-center gap-2">
+            <span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
+            <span class="text-slate-300">Legacy: <strong id="legendLegacy" class="font-mono text-white">0</strong></span>
+          </div>
+          <div class="flex items-center gap-2">
+            <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+            <span class="text-slate-300">Aligned: <strong id="legendAligned" class="font-mono text-white">0</strong></span>
+          </div>
+          <div class="flex items-center gap-2">
+            <span class="w-2.5 h-2.5 rounded-full bg-slate-500"></span>
+            <span class="text-slate-300">Spec Gap: <strong id="legendMissing" class="font-mono text-white">0</strong></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Collector Overlap / Synergy & HTTP Method Breakdown -->
+      <div class="glass-card p-5 rounded-xl lg:col-span-2 flex flex-col justify-between">
+        <div class="flex items-center justify-between mb-4">
+          <div>
+            <h3 class="text-sm font-semibold text-white">Discovery Collectors & Agreement</h3>
+            <p class="text-xs text-slate-400">Observations across HTTP Probe, JS Extractor, and Browser Crawler</p>
+          </div>
+          <div class="text-right">
+            <span class="text-xs font-medium text-indigo-400">Multi-Source Verification</span>
+            <p class="text-[10px] text-slate-500">Confidence rises with independent hits</p>
+          </div>
+        </div>
+
+        <div class="h-56 relative">
+          <canvas id="methodsChart"></canvas>
+        </div>
+
+        <!-- Insights footer -->
+        <div class="mt-4 pt-3 border-t border-surface-border flex items-center justify-between text-xs text-slate-400">
+          <div class="flex items-center gap-4">
+            <span class="flex items-center gap-1.5">
+              <span class="w-2 h-2 rounded bg-indigo-500"></span> HTTP Probe
+            </span>
+            <span class="flex items-center gap-1.5">
+              <span class="w-2 h-2 rounded bg-amber-500"></span> JavaScript Analysis
+            </span>
+            <span class="flex items-center gap-1.5">
+              <span class="w-2 h-2 rounded bg-cyan-400"></span> Playwright Browser
+            </span>
+          </div>
+          <span id="highRiskAlertBadge" class="text-xs font-semibold text-rose-400 bg-rose-500/10 px-2.5 py-0.5 rounded border border-rose-500/20">
+            ⚠️ 0 High-Risk Endpoints Detected
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Findings Table & Explorer -->
+    <div class="glass-card rounded-xl overflow-hidden">
+      <!-- Table Header & Controls -->
+      <div class="p-4 border-b border-surface-border flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <h3 class="text-sm font-semibold text-white flex items-center gap-2">
+            Discovered Endpoints Explorer
+            <span id="filteredCountBadge" class="text-xs font-mono px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">0</span>
+          </h3>
+          <p class="text-xs text-slate-400">Search, filter, and inspect evidence for each API path</p>
+        </div>
+
+        <!-- Filter Controls -->
+        <div class="flex flex-wrap items-center gap-2">
+          <!-- Search box -->
+          <div class="relative">
+            <input type="text" id="searchInput" placeholder="Filter paths, methods..."
+              oninput="filterTable()"
+              class="w-56 bg-slate-900 border border-surface-border rounded-lg pl-8 pr-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500 transition">
+            <svg class="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
+            </svg>
+          </div>
+
+          <!-- Category Filter Tabs -->
+          <div class="flex items-center bg-slate-900/90 rounded-lg p-0.5 border border-surface-border text-xs">
+            <button onclick="setCategoryFilter('all')" data-cat="all" class="cat-pill active px-2.5 py-1 rounded-md font-medium text-slate-200 bg-indigo-600 transition">All</button>
+            <button onclick="setCategoryFilter('shadow')" data-cat="shadow" class="cat-pill px-2.5 py-1 rounded-md font-medium text-slate-400 hover:text-rose-300 transition">Shadow</button>
+            <button onclick="setCategoryFilter('legacy')" data-cat="legacy" class="cat-pill px-2.5 py-1 rounded-md font-medium text-slate-400 hover:text-amber-300 transition">Legacy</button>
+            <button onclick="setCategoryFilter('aligned')" data-cat="aligned" class="cat-pill px-2.5 py-1 rounded-md font-medium text-slate-400 hover:text-emerald-300 transition">Aligned</button>
+            <button onclick="setCategoryFilter('documented_not_observed')" data-cat="documented_not_observed" class="cat-pill px-2.5 py-1 rounded-md font-medium text-slate-400 hover:text-slate-300 transition">Gaps</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Table -->
+      <div class="overflow-x-auto">
+        <table class="w-full text-left text-xs text-slate-300">
+          <thead class="bg-slate-900/80 text-[11px] uppercase tracking-wider text-slate-400 border-b border-surface-border font-semibold">
+            <tr>
+              <th class="py-3 px-4 w-24">Method</th>
+              <th class="py-3 px-4">Endpoint Path</th>
+              <th class="py-3 px-4">Classification</th>
+              <th class="py-3 px-4 w-24">Status</th>
+              <th class="py-3 px-4">Discovered By</th>
+              <th class="py-3 px-4 w-28">Confidence</th>
+              <th class="py-3 px-4 w-20 text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="findingsTableBody" class="divide-y divide-surface-border">
+            <tr>
+              <td colspan="7" class="py-12 text-center text-slate-500">
+                <svg class="w-6 h-6 mx-auto mb-2 text-slate-600 animate-spin" fill="none" viewBox="0 0 24 24">
+                  <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                  <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                </svg>
+                Loading scan findings...
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Table Footer / Ground-Truth note -->
+      <div class="p-3 bg-slate-900/60 border-t border-surface-border flex items-center justify-between text-[11px] text-slate-500">
+        <span class="flex items-center gap-1.5">
+          <svg class="w-3.5 h-3.5 text-indigo-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+          </svg>
+          Validated against <code class="text-slate-400 font-mono">docs/ground-truth.md</code> answer key
+        </span>
+        <span id="footerScanInfo">Scan time: --</span>
+      </div>
+    </div>
+
+  </main>
+
+  <!-- Evidence Inspector Modal (Hidden by default) -->
+  <div id="inspectorModal" class="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm hidden flex items-center justify-center p-4">
+    <div class="glass-card max-w-xl w-full rounded-2xl overflow-hidden border border-slate-700 shadow-2xl">
+      <div class="p-4 border-b border-surface-border flex items-center justify-between bg-slate-900/90">
+        <div class="flex items-center space-x-2">
+          <span id="modalMethodBadge" class="px-2 py-0.5 rounded text-xs font-mono font-bold">GET</span>
+          <h3 id="modalPathTitle" class="text-sm font-mono font-semibold text-white">/api/users</h3>
+        </div>
+        <button onclick="closeInspectorModal()" class="text-slate-400 hover:text-white p-1">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="p-5 space-y-4 max-h-[80vh] overflow-y-auto">
+        <!-- Classification Verdict -->
+        <div class="p-3.5 rounded-xl border" id="modalVerdictBox">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold uppercase tracking-wider" id="modalCategoryLabel">CATEGORY</span>
+            <span class="text-xs font-mono" id="modalStatusLabel">HTTP 200</span>
+          </div>
+          <p class="text-xs mt-1" id="modalCategoryDesc">Description of finding.</p>
+        </div>
+
+        <!-- Evidence details -->
+        <div>
+          <h4 class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">Discovery Evidence</h4>
+          <div id="modalEvidenceList" class="space-y-2 text-xs">
+            <!-- Dynamically populated -->
+          </div>
+        </div>
+
+        <!-- Quick cURL Test -->
+        <div>
+          <h4 class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">Validate with cURL</h4>
+          <div class="bg-black/60 rounded-lg p-2.5 font-mono text-[11px] text-emerald-400 flex items-center justify-between border border-slate-800">
+            <code id="modalCurlCode">curl -i http://localhost:8000/api/users</code>
+            <button onclick="copyCurl()" class="text-slate-400 hover:text-white text-xs px-2 py-1 rounded bg-slate-800 hover:bg-slate-700">Copy</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Run New Scan Modal (Hidden by default) -->
+  <div id="scanModal" class="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm hidden flex items-center justify-center p-4">
+    <div class="glass-card max-w-md w-full rounded-2xl overflow-hidden border border-slate-700 shadow-2xl">
+      <div class="p-4 border-b border-surface-border flex items-center justify-between bg-slate-900/90">
+        <h3 class="text-sm font-semibold text-white flex items-center gap-2">
+          <svg class="w-4 h-4 text-indigo-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/>
+          </svg>
+          Configure & Launch Scan
+        </h3>
+        <button onclick="closeScanModal()" class="text-slate-400 hover:text-white p-1">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+          </svg>
+        </button>
+      </div>
+
+      <form id="scanForm" onsubmit="handleStartScan(event)" class="p-5 space-y-4">
+        <div>
+          <label class="block text-xs font-medium text-slate-300 mb-1">Target Base URL</label>
+          <input type="text" id="scanTargetUrl" value="http://localhost:8000" required
+            class="w-full bg-slate-900 border border-surface-border rounded-lg px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-indigo-500">
+          <span class="text-[11px] text-slate-500 mt-1 block">Local Docker test target: http://localhost:8000</span>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-300 mb-1">OpenAPI Specification Path</label>
+          <input type="text" id="scanOpenApi" value="test-environment/api-target/openapi.yaml"
+            class="w-full bg-slate-900 border border-surface-border rounded-lg px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-indigo-500">
+          <span class="text-[11px] text-slate-500 mt-1 block">Used as ground-truth for shadow detection</span>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-300 mb-2">Active Discovery Collectors</label>
+          <div class="space-y-2">
+            <label class="flex items-center space-x-2 text-xs text-slate-300 cursor-pointer">
+              <input type="checkbox" id="colProbe" checked class="rounded border-slate-700 text-indigo-600 focus:ring-0">
+              <span><strong>HTTP Probe</strong> (Path enumeration & status verification)</span>
+            </label>
+            <label class="flex items-center space-x-2 text-xs text-slate-300 cursor-pointer">
+              <input type="checkbox" id="colJs" checked class="rounded border-slate-700 text-indigo-600 focus:ring-0">
+              <span><strong>JavaScript Extractor</strong> (Static client-side analysis)</span>
+            </label>
+            <label class="flex items-center space-x-2 text-xs text-slate-300 cursor-pointer">
+              <input type="checkbox" id="colCrawler" checked class="rounded border-slate-700 text-indigo-600 focus:ring-0">
+              <span><strong>Playwright Crawler</strong> (Dynamic DOM & AJAX capture)</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="pt-2 flex justify-end gap-2 border-t border-surface-border">
+          <button type="button" onclick="closeScanModal()" class="px-3 py-2 text-xs text-slate-400 hover:text-white rounded-lg">Cancel</button>
+          <button type="submit" class="px-4 py-2 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg shadow-indigo-600/30">
+            Start Scan
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- JavaScript Application Logic -->
+  <script>
+    let allFindings = [];
+    let currentCategoryFilter = 'all';
+    let currentScanId = null;
+    let categoryChart = null;
+    let methodsChart = null;
+    let scanPollTimer = null;
+    let scanStartTime = null;
+
+    document.addEventListener('DOMContentLoaded', () => {
+      initCharts();
+      loadLatestScan();
+    });
+
+    function initCharts() {
+      // 1. Donut Chart (Classification Breakdown)
+      const ctxCat = document.getElementById('categoryChart').getContext('2d');
+      categoryChart = new Chart(ctxCat, {
+        type: 'doughnut',
+        data: {
+          labels: ['Shadow', 'Legacy', 'Aligned', 'Spec Gaps'],
+          datasets: [{
+            data: [0, 0, 0, 0],
+            backgroundColor: ['#ef4444', '#f59e0b', '#10b981', '#64748b'],
+            borderWidth: 2,
+            borderColor: '#0B0F19',
+            hoverOffset: 4
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          cutout: '75%',
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              backgroundColor: '#111827',
+              borderColor: 'rgba(255,255,255,0.1)',
+              borderWidth: 1,
+              titleFont: { family: 'Inter', size: 12 },
+              bodyFont: { family: 'Inter', size: 12 },
+              callbacks: {
+                label: function(context) {
+                  return ` ${context.label}: ${context.raw} endpoints`;
+                }
+              }
+            }
+          }
+        }
+      });
+
+      // 2. Bar Chart: HTTP Methods & Collectors
+      const ctxMeth = document.getElementById('methodsChart').getContext('2d');
+      methodsChart = new Chart(ctxMeth, {
+        type: 'bar',
+        data: {
+          labels: ['GET', 'POST', 'DELETE', 'PUT', 'OTHER'],
+          datasets: [
+            {
+              label: 'HTTP Probe',
+              data: [0, 0, 0, 0, 0],
+              backgroundColor: '#6366f1',
+              borderRadius: 4
+            },
+            {
+              label: 'JS Extractor',
+              data: [0, 0, 0, 0, 0],
+              backgroundColor: '#f59e0b',
+              borderRadius: 4
+            },
+            {
+              label: 'Playwright Browser',
+              data: [0, 0, 0, 0, 0],
+              backgroundColor: '#22d3ee',
+              borderRadius: 4
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          scales: {
+            x: {
+              grid: { display: false },
+              ticks: { color: '#94a3b8', font: { family: 'JetBrains Mono', size: 11 } }
+            },
+            y: {
+              beginAtZero: true,
+              grid: { color: 'rgba(255,255,255,0.05)' },
+              ticks: { color: '#94a3b8', stepSize: 2 }
+            }
+          },
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              backgroundColor: '#111827',
+              borderColor: 'rgba(255,255,255,0.1)',
+              borderWidth: 1
+            }
+          }
+        }
+      });
+    }
+
+    async function loadLatestScan() {
+      try {
+        const resp = await fetch('/scans');
+        const data = await resp.json();
+        if (data.scans && data.scans.length > 0) {
+          const completedScan = data.scans.find(s => s.status === 'completed') || data.scans[0];
+          currentScanId = completedScan.scan_id;
+          document.getElementById('navTargetLabel').textContent = completedScan.target_url;
+          if (completedScan.status === 'completed') {
+            await fetchScanResults(completedScan.scan_id);
+          } else {
+            pollScan(completedScan.scan_id);
+          }
+        } else {
+          // No scan exists yet, prompt user
+          renderEmptyState();
+        }
+      } catch (err) {
+        console.error('Failed to load scans:', err);
+      }
+    }
+
+    async function fetchScanResults(scanId) {
+      try {
+        const resp = await fetch(`/scans/${scanId}/results`);
+        if (!resp.ok) return;
+        const data = await resp.json();
+
+        allFindings = data.findings || [];
+        updateKPIs(data.summary, data.scan);
+        updateCharts(data.findings, data.summary);
+        renderTable();
+      } catch (err) {
+        console.error('Error fetching results:', err);
+      }
+    }
+
+    function updateKPIs(summary, scan) {
+      if (!summary) return;
+      const cats = summary.by_category || {};
+
+      document.getElementById('statTotal').textContent = summary.total || 0;
+      document.getElementById('statShadow').textContent = cats.shadow || 0;
+      document.getElementById('statLegacy').textContent = cats.legacy || 0;
+      document.getElementById('statAligned').textContent = cats.aligned || 0;
+      document.getElementById('statMissing').textContent = cats.documented_not_observed || 0;
+
+      document.getElementById('legendShadow').textContent = cats.shadow || 0;
+      document.getElementById('legendLegacy').textContent = cats.legacy || 0;
+      document.getElementById('legendAligned').textContent = cats.aligned || 0;
+      document.getElementById('legendMissing').textContent = cats.documented_not_observed || 0;
+      document.getElementById('chartCenterNum').textContent = summary.total || 0;
+
+      const highRisk = summary.high_risk_count || (cats.shadow + cats.legacy);
+      document.getElementById('highRiskAlertBadge').textContent = `⚠️ ${highRisk} High-Risk Endpoints Detected`;
+
+      if (scan && scan.completed_at) {
+        const d = new Date(scan.completed_at);
+        document.getElementById('footerScanInfo').textContent = `Last scanned: ${d.toLocaleTimeString()}`;
+      }
+    }
+
+    function updateCharts(findings, summary) {
+      if (!summary) return;
+      const cats = summary.by_category || {};
+
+      // 1. Update Donut Chart
+      categoryChart.data.datasets[0].data = [
+        cats.shadow || 0,
+        cats.legacy || 0,
+        cats.aligned || 0,
+        cats.documented_not_observed || 0
+      ];
+      categoryChart.update();
+
+      // 2. Update Collector/Method breakdown
+      const methods = ['GET', 'POST', 'DELETE', 'PUT', 'OTHER'];
+      const probeCounts = [0, 0, 0, 0, 0];
+      const jsCounts = [0, 0, 0, 0, 0];
+      const browserCounts = [0, 0, 0, 0, 0];
+
+      findings.forEach(f => {
+        const mIdx = methods.indexOf(f.method.toUpperCase());
+        const idx = mIdx !== -1 ? mIdx : 4;
+        if (f.sources.includes('http_probe')) probeCounts[idx]++;
+        if (f.sources.includes('javascript')) jsCounts[idx]++;
+        if (f.sources.includes('browser')) browserCounts[idx]++;
+      });
+
+      methodsChart.data.datasets[0].data = probeCounts;
+      methodsChart.data.datasets[1].data = jsCounts;
+      methodsChart.data.datasets[2].data = browserCounts;
+      methodsChart.update();
+    }
+
+    function renderTable() {
+      const tbody = document.getElementById('findingsTableBody');
+      const q = document.getElementById('searchInput').value.toLowerCase().trim();
+
+      const filtered = allFindings.filter(f => {
+        const matchCat = currentCategoryFilter === 'all' || f.category === currentCategoryFilter;
+        const matchQuery = !q || f.path.toLowerCase().includes(q) || f.method.toLowerCase().includes(q);
+        return matchCat && matchQuery;
+      });
+
+      document.getElementById('filteredCountBadge').textContent = filtered.length;
+
+      if (filtered.length === 0) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="7" class="py-8 text-center text-slate-500">
+              No endpoints matched your filter criteria.
+            </td>
+          </tr>
+        `;
+        return;
+      }
+
+      tbody.innerHTML = filtered.map((f, i) => {
+        const methodBadge = getMethodBadge(f.method);
+        const catBadge = getCategoryBadge(f.category);
+        const statusBadge = getStatusBadge(f.primary_status);
+        const sourcesPills = getSourcesPills(f.sources);
+        const confidenceBar = getConfidenceBar(f.confidence);
+
+        return `
+          <tr class="hover:bg-slate-800/40 transition group cursor-pointer" onclick="openInspectorModal(${i})">
+            <td class="py-3 px-4 font-mono font-semibold">${methodBadge}</td>
+            <td class="py-3 px-4 font-mono text-slate-200">
+              <span class="hover:text-indigo-400 transition">${escapeHtml(f.path)}</span>
+            </td>
+            <td class="py-3 px-4">${catBadge}</td>
+            <td class="py-3 px-4">${statusBadge}</td>
+            <td class="py-3 px-4">${sourcesPills}</td>
+            <td class="py-3 px-4">${confidenceBar}</td>
+            <td class="py-3 px-4 text-right">
+              <button class="text-slate-400 group-hover:text-indigo-400 text-xs font-medium p-1 hover:bg-slate-800 rounded">
+                Inspect →
+              </button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function getMethodBadge(method) {
+      const m = method.toUpperCase();
+      const colors = {
+        'GET': 'bg-blue-500/15 text-blue-400 border-blue-500/30',
+        'POST': 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
+        'DELETE': 'bg-rose-500/15 text-rose-400 border-rose-500/30',
+        'PUT': 'bg-amber-500/15 text-amber-400 border-amber-500/30',
+      };
+      const cls = colors[m] || 'bg-slate-700 text-slate-300 border-slate-600';
+      return `<span class="px-2 py-0.5 rounded text-[11px] border ${cls}">${m}</span>`;
+    }
+
+    function getCategoryBadge(cat) {
+      const badges = {
+        'shadow': '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-rose-500/15 text-rose-300 border border-rose-500/30">🔴 Shadow</span>',
+        'legacy': '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/15 text-amber-300 border border-amber-500/30">⚡ Legacy</span>',
+        'aligned': '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">✅ Aligned</span>',
+        'drift': '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-purple-500/15 text-purple-300 border border-purple-500/30">🔄 Drift</span>',
+        'documented_not_observed': '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-800 text-slate-400 border border-slate-700">ℹ️ Spec Gap</span>',
+      };
+      return badges[cat] || `<span class="text-slate-400">${cat}</span>`;
+    }
+
+    function getStatusBadge(code) {
+      if (!code) return '<span class="text-slate-500 font-mono">--</span>';
+      if (code === 200) return `<span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">200 OK</span>`;
+      if (code === 401 || code === 403) return `<span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-amber-500/15 text-amber-300 border border-amber-500/30">${code} Auth</span>`;
+      if (code === 404) return `<span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-slate-800 text-slate-400 border border-slate-700">404 Null</span>`;
+      return `<span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-rose-500/15 text-rose-400 border border-rose-500/30">${code}</span>`;
+    }
+
+    function getSourcesPills(sources) {
+      if (!sources || sources.length === 0) return '<span class="text-slate-500">Spec only</span>';
+      return sources.map(s => {
+        if (s === 'http_probe') return '<span class="px-1.5 py-0.5 mr-1 rounded text-[10px] bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">⚡ Probe</span>';
+        if (s === 'javascript') return '<span class="px-1.5 py-0.5 mr-1 rounded text-[10px] bg-amber-500/20 text-amber-300 border border-amber-500/30">📜 JS</span>';
+        if (s === 'browser') return '<span class="px-1.5 py-0.5 mr-1 rounded text-[10px] bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">🌐 Browser</span>';
+        return `<span class="px-1.5 py-0.5 mr-1 rounded text-[10px] bg-slate-800 text-slate-300">${s}</span>`;
+      }).join('');
+    }
+
+    function getConfidenceBar(score) {
+      const pct = Math.round((score || 1.0) * 100);
+      let color = 'bg-indigo-500';
+      if (pct >= 85) color = 'bg-emerald-400';
+      else if (pct >= 60) color = 'bg-indigo-400';
+
+      return `
+        <div class="flex items-center gap-2">
+          <div class="w-16 h-1.5 rounded-full bg-slate-800 overflow-hidden">
+            <div class="${color} h-full rounded-full" style="width: ${pct}%"></div>
+          </div>
+          <span class="text-[11px] font-mono text-slate-400">${pct}%</span>
+        </div>
+      `;
+    }
+
+    function setCategoryFilter(cat) {
+      currentCategoryFilter = cat;
+      document.querySelectorAll('.cat-pill').forEach(btn => {
+        if (btn.getAttribute('data-cat') === cat) {
+          btn.className = 'cat-pill active px-2.5 py-1 rounded-md font-medium text-slate-200 bg-indigo-600 transition';
+        } else {
+          btn.className = 'cat-pill px-2.5 py-1 rounded-md font-medium text-slate-400 hover:text-slate-200 transition';
+        }
+      });
+      renderTable();
+    }
+
+    function filterTable() {
+      renderTable();
+    }
+
+    function openInspectorModal(index) {
+      const f = allFindings[index];
+      if (!f) return;
+
+      document.getElementById('modalMethodBadge').textContent = f.method;
+      document.getElementById('modalMethodBadge').className = `px-2 py-0.5 rounded text-xs font-mono font-bold ${f.method === 'GET' ? 'bg-blue-500/20 text-blue-400' : 'bg-emerald-500/20 text-emerald-400'}`;
+      document.getElementById('modalPathTitle').textContent = f.path;
+
+      // Verdict Box
+      const box = document.getElementById('modalVerdictBox');
+      const label = document.getElementById('modalCategoryLabel');
+      const desc = document.getElementById('modalCategoryDesc');
+      const statusLabel = document.getElementById('modalStatusLabel');
+
+      statusLabel.textContent = f.primary_status ? `HTTP ${f.primary_status}` : 'Not Observed Live';
+
+      if (f.category === 'shadow') {
+        box.className = 'p-3.5 rounded-xl border border-rose-500/40 bg-rose-950/30 text-rose-200';
+        label.textContent = '⚠️ SHADOW API DETECTED';
+        desc.textContent = 'This endpoint is active and responds on the target server, but does NOT appear anywhere in the official OpenAPI inventory. Unmanaged API surface creates potential attack vectors.';
+      } else if (f.category === 'legacy') {
+        box.className = 'p-3.5 rounded-xl border border-amber-500/40 bg-amber-950/30 text-amber-200';
+        label.textContent = '⚡ LEGACY API CANDIDATE';
+        desc.textContent = `Contains version prefix (${f.version || 'v1/v2'}) and is not listed in current documentation. Likely an outdated endpoint left online that requires deprecation.`;
+      } else if (f.category === 'aligned') {
+        box.className = 'p-3.5 rounded-xl border border-emerald-500/40 bg-emerald-950/30 text-emerald-200';
+        label.textContent = '✅ ALIGNED & DOCUMENTED';
+        desc.textContent = 'Endpoint matches the official OpenAPI spec and was observed functioning normally.';
+      } else {
+        box.className = 'p-3.5 rounded-xl border border-slate-700 bg-slate-900 text-slate-300';
+        label.textContent = 'ℹ️ DOCUMENTED SPEC GAP';
+        desc.textContent = 'Endpoint is listed in OpenAPI inventory but returned 404 Not Found when probed. Potential unimplemented feature or stale spec.';
+      }
+
+      // Evidence items
+      const evList = document.getElementById('modalEvidenceList');
+      evList.innerHTML = f.sources.map(s => {
+        return `
+          <div class="p-2.5 rounded-lg bg-slate-900 border border-surface-border flex items-start gap-2.5">
+            <span class="text-indigo-400 font-bold">•</span>
+            <div>
+              <p class="font-medium text-slate-200">Observed via <strong>${s.toUpperCase()}</strong></p>
+              <p class="text-slate-400 text-[11px] mt-0.5">Matched path: <code>${escapeHtml(f.path)}</code> with HTTP method ${f.method}</p>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      // cURL Snippet
+      const host = f.host || 'localhost:8000';
+      document.getElementById('modalCurlCode').textContent = `curl -i -X ${f.method} http://${host}${f.path}`;
+
+      document.getElementById('inspectorModal').classList.remove('hidden');
+    }
+
+    function closeInspectorModal() {
+      document.getElementById('inspectorModal').classList.add('hidden');
+    }
+
+    function copyCurl() {
+      const code = document.getElementById('modalCurlCode').textContent;
+      navigator.clipboard.writeText(code);
+      alert('cURL command copied to clipboard!');
+    }
+
+    function openScanModal() {
+      document.getElementById('scanModal').classList.remove('hidden');
+    }
+
+    function closeScanModal() {
+      document.getElementById('scanModal').classList.add('hidden');
+    }
+
+    async function handleStartScan(e) {
+      e.preventDefault();
+      closeScanModal();
+
+      const target = document.getElementById('scanTargetUrl').value;
+      const openapi = document.getElementById('scanOpenApi').value;
+
+      const collectors = [];
+      if (document.getElementById('colProbe').checked) collectors.push('http_probe');
+      if (document.getElementById('colJs').checked) collectors.push('js_extractor');
+      if (document.getElementById('colCrawler').checked) collectors.push('crawler');
+
+      try {
+        const resp = await fetch('/scans', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            target_url: target,
+            openapi_file: openapi,
+            collectors: collectors,
+            max_pages: 5
+          })
+        });
+
+        const scan = await resp.json();
+        pollScan(scan.scan_id);
+      } catch (err) {
+        alert('Failed to launch scan: ' + err.message);
+      }
+    }
+
+    function pollScan(scanId) {
+      currentScanId = scanId;
+      scanStartTime = Date.now();
+
+      document.getElementById('scanningBanner').classList.remove('hidden');
+      document.getElementById('currentScanIdBadge').textContent = `ID: ${scanId.substring(0, 8)}...`;
+
+      if (scanPollTimer) clearInterval(scanPollTimer);
+
+      scanPollTimer = setInterval(async () => {
+        const elapsedSec = Math.floor((Date.now() - scanStartTime) / 1000);
+        document.getElementById('scanElapsedTimer').textContent = `${elapsedSec}s`;
+
+        try {
+          const resp = await fetch(`/scans/${scanId}`);
+          const scan = await resp.json();
+
+          if (scan.status === 'completed') {
+            clearInterval(scanPollTimer);
+            document.getElementById('scanningBanner').classList.add('hidden');
+            await fetchScanResults(scanId);
+          } else if (scan.status === 'failed') {
+            clearInterval(scanPollTimer);
+            document.getElementById('scanningBanner').classList.add('hidden');
+            alert('Scan failed: ' + (scan.error || 'Unknown error'));
+          }
+        } catch (err) {
+          console.error('Poll error:', err);
+        }
+      }, 1000);
+    }
+
+    function renderEmptyState() {
+      document.getElementById('findingsTableBody').innerHTML = `
+        <tr>
+          <td colspan="7" class="py-12 text-center text-slate-500">
+            <p class="text-sm font-semibold text-slate-300">No active scans found</p>
+            <p class="text-xs text-slate-400 mt-1">Click "Run New Scan" above to discover shadow APIs on your target.</p>
+          </td>
+        </tr>
+      `;
+    }
+
+    function escapeHtml(str) {
+      if (!str) return '';
+      return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+  </script>
+</body>
+</html>

@@ -37,17 +37,19 @@ SurfaceLens discovers API endpoints on an authorized target, compares them with 
    - Classifies as: ALIGNED, SHADOW, LEGACY, DRIFT
    - Increases confidence with multiple sources
 
-### Backend API (✅ Working)
-6. **REST API** - Run scans and query findings
-   - Asynchronous scan execution with background tasks
-   - Filter findings by category (shadow, legacy, aligned)
-   - Scan status tracking and summary statistics
-   - Interactive docs via Swagger UI
+### Backend API & Web Dashboard (✅ Working)
+6. **REST API & Web Dashboard** - Run scans and visualize findings
+   - Modern, responsive cyber-security dark UI served at `http://localhost:8080/dashboard`
+   - Real-time KPI stat cards: Shadow APIs, Legacy endpoints, Spec Alignment, and Gaps
+   - Interactive Chart.js donut and multi-source collector synergy charts
+   - Searchable, filterable findings table with evidence inspection drawer
+   - One-click scan launcher modal with progress indicator
+   - Asynchronous scan execution via REST endpoints (`/scans`)
+   - Interactive OpenAPI documentation at `http://localhost:8080/docs`
 
 ### Pipeline Stages (❌ Not Built Yet)
-- Risk scoring (numeric severity)
-- Graph database
-- Dashboard UI
+- Risk scoring (numeric 1-10 formula)
+- Graph database visualization
 
 ## Quick Start
 

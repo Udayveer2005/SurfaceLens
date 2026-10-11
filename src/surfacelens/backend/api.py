@@ -11,7 +11,8 @@ from typing import List, Optional
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, BackgroundTasks
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from surfacelens.correlation import correlate, CorrelatedFinding, EndpointCategory
@@ -74,6 +75,10 @@ class ScanResultResponse(BaseModel):
 scans_db = {}
 findings_db = {}
 
+# Dashboard static files path
+DASHBOARD_DIR = Path(__file__).parent.parent / "dashboard"
+STATIC_DIR = DASHBOARD_DIR / "static"
+
 
 # FastAPI app
 app = FastAPI(
@@ -81,6 +86,19 @@ app = FastAPI(
     description="Shadow API detection and endpoint discovery",
     version="0.1.0"
 )
+
+if STATIC_DIR.exists():
+    app.mount("/dashboard-static", StaticFiles(directory=STATIC_DIR), name="dashboard-static")
+
+
+@app.get("/dashboard", response_class=FileResponse)
+@app.get("/dashboard/", response_class=FileResponse)
+def dashboard():
+    """Web dashboard interface for SurfaceLens."""
+    index_file = STATIC_DIR / "index.html"
+    if not index_file.exists():
+        raise HTTPException(status_code=404, detail="Dashboard UI not found")
+    return FileResponse(index_file)
 
 
 @app.get("/")
