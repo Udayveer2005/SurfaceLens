@@ -37,10 +37,16 @@ SurfaceLens discovers API endpoints on an authorized target, compares them with 
    - Classifies as: ALIGNED, SHADOW, LEGACY, DRIFT
    - Increases confidence with multiple sources
 
+### Backend API (✅ Working)
+6. **REST API** - Run scans and query findings
+   - Asynchronous scan execution with background tasks
+   - Filter findings by category (shadow, legacy, aligned)
+   - Scan status tracking and summary statistics
+   - Interactive docs via Swagger UI
+
 ### Pipeline Stages (❌ Not Built Yet)
-- Risk scoring
+- Risk scoring (numeric severity)
 - Graph database
-- Backend API
 - Dashboard UI
 
 ## Quick Start
@@ -80,6 +86,9 @@ python -m surfacelens.discovery.crawler.crawler http://localhost:8000
 
 # Full Pipeline: Discover + Correlate + Classify
 python -m surfacelens.correlation.correlator http://localhost:8000 test-environment/api-target/openapi.yaml
+
+# Start REST API Server
+python -m uvicorn surfacelens.backend.api:app --host 0.0.0.0 --port 8080
 ```
 
 **Example Output:**
@@ -123,6 +132,7 @@ surfacelens/
 - [Ground Truth](docs/ground-truth.md) - Expected results for test target
 - [Crawler Guide](docs/crawler.md) - Playwright crawler documentation
 - [Correlation & Classification](docs/correlation.md) - How endpoints are classified
+- [Backend API Guide](docs/backend-api.md) - REST API documentation and examples
 
 ## Endpoint Categories
 
