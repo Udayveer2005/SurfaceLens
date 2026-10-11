@@ -21,41 +21,50 @@ def test_correlated_finding_creation():
 
 def test_classify_documented_endpoint():
     """Documented endpoints should be classified as ALIGNED."""
-    category = _classify_endpoint("GET", "/api/users", is_documented=True, version=None, status=200)
+    category = _classify_endpoint("GET", "/api/users", is_documented=True, version=None, status=200, has_openapi=True)
     assert category == EndpointCategory.ALIGNED
 
 
 def test_classify_legacy_endpoint():
     """Versioned undocumented endpoints should be LEGACY."""
-    category = _classify_endpoint("GET", "/api/v1/users", is_documented=False, version="v1", status=200)
+    category = _classify_endpoint("GET", "/api/v1/users", is_documented=False, version="v1", status=200, has_openapi=True)
     assert category == EndpointCategory.LEGACY
 
-    category = _classify_endpoint("GET", "/api/v2/orders", is_documented=False, version="v2", status=200)
+    category = _classify_endpoint("GET", "/api/v2/orders", is_documented=False, version="v2", status=200, has_openapi=True)
     assert category == EndpointCategory.LEGACY
 
 
 def test_classify_shadow_internal():
     """Internal paths should be classified as SHADOW."""
-    category = _classify_endpoint("GET", "/api/internal/config", is_documented=False, version=None, status=200)
+    category = _classify_endpoint("GET", "/api/internal/config", is_documented=False, version=None, status=200, has_openapi=True)
     assert category == EndpointCategory.SHADOW
 
 
 def test_classify_shadow_admin():
     """Admin paths should be classified as SHADOW."""
-    category = _classify_endpoint("GET", "/api/admin/debug", is_documented=False, version=None, status=401)
+    category = _classify_endpoint("GET", "/api/admin/debug", is_documented=False, version=None, status=401, has_openapi=True)
     assert category == EndpointCategory.SHADOW
 
 
 def test_classify_shadow_undocumented_api():
     """Undocumented API endpoints should be SHADOW."""
-    category = _classify_endpoint("GET", "/api/secret", is_documented=False, version=None, status=200)
+    category = _classify_endpoint("GET", "/api/secret", is_documented=False, version=None, status=200, has_openapi=True)
     assert category == EndpointCategory.SHADOW
 
 
 def test_classify_shadow_non_api():
-    """Undocumented non-API endpoints should still be SHADOW."""
-    category = _classify_endpoint("GET", "/health", is_documented=False, version=None, status=200)
-    assert category == EndpointCategory.SHADOW
+    """Undocumented non-API endpoints should be UNKNOWN when spec is provided."""
+    category = _classify_endpoint("GET", "/health", is_documented=False, version=None, status=200, has_openapi=True)
+    assert category == EndpointCategory.UNKNOWN
+
+
+def test_classify_no_openapi():
+    """When no OpenAPI spec is provided, endpoints should be UNKNOWN."""
+    category = _classify_endpoint("GET", "/api/users", is_documented=None, version=None, status=200, has_openapi=False)
+    assert category == EndpointCategory.UNKNOWN
+
+    category = _classify_endpoint("GET", "/api/secret", is_documented=None, version=None, status=200, has_openapi=False)
+    assert category == EndpointCategory.UNKNOWN
 
 
 def test_endpoint_category_enum():

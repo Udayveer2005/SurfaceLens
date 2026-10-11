@@ -117,10 +117,10 @@ def test_404_endpoints_not_present(correlated):
 
 
 def test_health_endpoint_classified(correlated):
-    """Health endpoint should be SHADOW (undocumented but benign)."""
+    """Health endpoint should be UNKNOWN (undocumented, non-API path)."""
     assert ("GET", "/health") in correlated
     cf = correlated[("GET", "/health")]
-    assert cf.category == EndpointCategory.SHADOW
+    assert cf.category == EndpointCategory.UNKNOWN
     assert cf.documented is False
 
 

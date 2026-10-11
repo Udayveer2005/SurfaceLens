@@ -828,10 +828,18 @@
         box.className = 'p-3.5 rounded-xl border border-emerald-500/40 bg-emerald-950/30 text-emerald-200';
         label.textContent = '✅ ALIGNED & DOCUMENTED';
         desc.textContent = 'Endpoint matches the official OpenAPI spec and was observed functioning normally.';
-      } else {
+      } else if (f.category === 'unknown') {
+        box.className = 'p-3.5 rounded-xl border border-blue-500/40 bg-blue-950/30 text-blue-200';
+        label.textContent = '🔍 DISCOVERED ENDPOINT';
+        desc.textContent = 'This endpoint was discovered but cannot be classified because no OpenAPI specification was provided for comparison. Provide an OpenAPI spec to determine if this is documented or shadow.';
+      } else if (f.category === 'documented_not_observed') {
         box.className = 'p-3.5 rounded-xl border border-slate-700 bg-slate-900 text-slate-300';
         label.textContent = 'ℹ️ DOCUMENTED SPEC GAP';
         desc.textContent = 'Endpoint is listed in OpenAPI inventory but returned 404 Not Found when probed. Potential unimplemented feature or stale spec.';
+      } else {
+        box.className = 'p-3.5 rounded-xl border border-slate-700 bg-slate-900 text-slate-300';
+        label.textContent = 'ℹ️ UNCLASSIFIED';
+        desc.textContent = 'Endpoint discovered but classification pending.';
       }
 
       // Evidence items
@@ -848,9 +856,11 @@
         `;
       }).join('');
 
-      // cURL Snippet
-      const host = f.host || 'localhost:8000';
-      document.getElementById('modalCurlCode').textContent = `curl -i -X ${f.method} http://${host}${f.path}`;
+      // cURL Snippet - use actual target_url from scan
+      const targetUrl = f.target_url || `http://${f.host || 'localhost:8000'}`;
+      // Remove trailing slash if present
+      const baseUrl = targetUrl.endsWith('/') ? targetUrl.slice(0, -1) : targetUrl;
+      document.getElementById('modalCurlCode').textContent = `curl -i -X ${f.method} ${baseUrl}${f.path}`;
 
       document.getElementById('inspectorModal').classList.remove('hidden');
     }

@@ -43,9 +43,10 @@ def correlate(
 
     # Correlate each group
     correlated = []
+    has_openapi = openapi_file is not None
     for (method, path), group_findings in grouped.items():
         correlated_finding = _correlate_group(
-            method, path, group_findings, documented_endpoints
+            method, path, group_findings, documented_endpoints, has_openapi
         )
         correlated.append(correlated_finding)
 
@@ -77,6 +78,7 @@ def _correlate_group(
     path: str,
     findings: List[Finding],
     documented: Set[Tuple[str, str]],
+    has_openapi: bool,
 ) -> CorrelatedFinding:
     """
     Correlate a group of findings for the same endpoint.
@@ -86,6 +88,7 @@ def _correlate_group(
         path: Normalized path
         findings: All findings for this endpoint
         documented: Set of documented (method, path) tuples from OpenAPI
+        has_openapi: Whether an OpenAPI spec was provided
 
     Returns:
         Single CorrelatedFinding with merged data and classification
@@ -97,7 +100,7 @@ def _correlate_group(
     primary_status = Counter(status_codes).most_common(1)[0][0] if status_codes else None
 
     # Determine if documented
-    is_documented = (method, path) in documented
+    is_documented = (method, path) in documented if has_openapi else None
 
     # Extract common metadata
     host = findings[0].host
@@ -105,7 +108,7 @@ def _correlate_group(
     version = findings[0].version
 
     # Classify the endpoint
-    category = _classify_endpoint(method, path, is_documented, version, primary_status)
+    category = _classify_endpoint(method, path, is_documented, version, primary_status, has_openapi)
 
     # Calculate confidence (more sources = higher confidence)
     confidence = min(1.0, 0.5 + (source_count * 0.25))
@@ -130,20 +133,26 @@ def _correlate_group(
 def _classify_endpoint(
     method: str,
     path: str,
-    is_documented: bool,
+    is_documented: bool | None,
     version: str | None,
     status: int | None,
+    has_openapi: bool,
 ) -> EndpointCategory:
     """
     Classify an endpoint based on its characteristics.
 
     Classification logic:
-    1. Documented + observed = ALIGNED
-    2. Undocumented + versioned (v1, v2) = LEGACY
-    3. Undocumented + internal/admin path = SHADOW
-    4. Undocumented + other = SHADOW
-    5. Different method than documented = DRIFT
+    1. No OpenAPI spec provided (is_documented=None) = UNKNOWN
+    2. Documented + observed = ALIGNED
+    3. Undocumented + versioned (v1, v2) = LEGACY
+    4. Undocumented + internal/admin path = SHADOW
+    5. Undocumented + API path = SHADOW
+    6. Undocumented + other = UNKNOWN (could be static content, health check, etc.)
     """
+    # If no OpenAPI spec was provided, we can't determine if it's documented
+    if not has_openapi or is_documented is None:
+        return EndpointCategory.UNKNOWN
+
     if is_documented:
         # Endpoint is in the OpenAPI spec
         return EndpointCategory.ALIGNED
@@ -162,8 +171,8 @@ def _classify_endpoint(
         return EndpointCategory.SHADOW
 
     # Other undocumented endpoint (health checks, static content, etc.)
-    # Still shadow, but lower priority
-    return EndpointCategory.SHADOW
+    # Without a spec, we can't determine if it should be documented
+    return EndpointCategory.UNKNOWN
 
 
 if __name__ == "__main__":
