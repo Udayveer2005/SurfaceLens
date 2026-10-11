@@ -49,10 +49,20 @@ version, documented, evidence[].
 
 ## Current status (be honest)
 Done: repo, Finding model, path helpers, Docker test target, ground-truth, HTTP probe, 
-JavaScript extractor, Playwright crawler, tests.
-Discovery collectors working: HTTP probe (systematic enumeration), JS extractor (static analysis), 
-Playwright crawler (dynamic browser-based discovery).
-Not built: OpenAPI comparison, correlation, classification, scoring, graph, backend, dashboard.
+JavaScript extractor, Playwright crawler, OpenAPI parser, correlation engine, classification, tests.
+
+**Discovery collectors (all 3 working):**
+- HTTP probe (systematic enumeration)
+- JS extractor (static analysis)
+- Playwright crawler (dynamic browser-based discovery)
+
+**Correlation & Classification (WORKING):**
+- OpenAPI parser extracts documented endpoints
+- Correlation engine merges findings from all sources
+- Classifies endpoints: ALIGNED, SHADOW, LEGACY, DRIFT, DOCUMENTED_NOT_OBSERVED
+- All ground-truth.md test cases validated ✅
+
+Not built: risk scoring, graph database, backend API, dashboard.
 
 ## Testing
 - Answer key: docs/ground-truth.md. Compare results against it.

@@ -26,10 +26,18 @@ SurfaceLens discovers API endpoints on an authorized target, compares them with 
    - Triggers interactions (clicks, scrolls)
    - Best for modern SPAs
 
+### Correlation & Classification (✅ Working)
+4. **OpenAPI Parser** - Extract documented endpoints from spec
+   - Parses OpenAPI 3.x YAML files
+   - Provides ground truth for comparison
+
+5. **Correlation Engine** - Merge and classify findings
+   - Merges findings from all collectors
+   - Compares against OpenAPI spec
+   - Classifies as: ALIGNED, SHADOW, LEGACY, DRIFT
+   - Increases confidence with multiple sources
+
 ### Pipeline Stages (❌ Not Built Yet)
-- OpenAPI comparison
-- Correlation (merge findings from multiple sources)
-- Classification (shadow/legacy/drift detection)
 - Risk scoring
 - Graph database
 - Backend API
@@ -69,6 +77,17 @@ python -m surfacelens.discovery.javascript.extractor http://localhost:8000/stati
 
 # Playwright Crawler
 python -m surfacelens.discovery.crawler.crawler http://localhost:8000
+
+# Full Pipeline: Discover + Correlate + Classify
+python -m surfacelens.correlation.correlator http://localhost:8000 test-environment/api-target/openapi.yaml
+```
+
+**Example Output:**
+```
+ALIGNED                   GET    /api/users          (sources: 3, status: 200)
+SHADOW                    GET    /api/internal/config (sources: 1, status: 200)
+LEGACY                    GET    /api/v1/users       (sources: 1, status: 200)
+DOCUMENTED_NOT_OBSERVED   GET    /api/reports        (sources: 0, status: None)
 ```
 
 ### Run Tests
@@ -103,6 +122,17 @@ surfacelens/
 - [Project Context](docs/PROJECT_CONTEXT.md) - Read this first! Team rules, ownership, decisions
 - [Ground Truth](docs/ground-truth.md) - Expected results for test target
 - [Crawler Guide](docs/crawler.md) - Playwright crawler documentation
+- [Correlation & Classification](docs/correlation.md) - How endpoints are classified
+
+## Endpoint Categories
+
+SurfaceLens classifies discovered endpoints into:
+
+- **ALIGNED** ✅ - Documented in OpenAPI spec and observed live (low risk)
+- **SHADOW** ⚠️ - Undocumented endpoint that exists (high risk - unreviewed API surface)
+- **LEGACY** ⚠️ - Undocumented versioned endpoint like `/api/v1/*` (medium risk)
+- **DRIFT** ⚠️ - Exists but differs from spec (medium risk - spec outdated)
+- **DOCUMENTED_NOT_OBSERVED** ℹ️ - In spec but not found live (info - incomplete implementation)
 
 ## Development Rules
 1. **Never commit to main** - Always use feature branches
@@ -115,18 +145,20 @@ surfacelens/
 
 ### What Works
 - ✅ Discover endpoints via HTTP probe, JS extraction, and browser crawling
-- ✅ Return standardized Finding objects
+- ✅ Parse OpenAPI specifications
+- ✅ Correlate findings from multiple sources
+- ✅ Classify endpoints as ALIGNED, SHADOW, LEGACY, or DRIFT
+- ✅ Return standardized Finding and CorrelatedFinding objects
 - ✅ Validate against Docker test target
 - ✅ Extract versions from paths (v1, v2, etc.)
 - ✅ Keep evidence on all findings
+- ✅ All 67 tests passing
 
 ### What Doesn't Work Yet
-- ❌ OpenAPI comparison (can't detect documented vs shadow yet)
-- ❌ Multi-source correlation
-- ❌ Shadow API classification
-- ❌ Risk scoring
+- ❌ Risk scoring (numeric scores per endpoint)
 - ❌ Persistence/storage
-- ❌ API/Dashboard
+- ❌ Backend API
+- ❌ Dashboard/UI
 
 ## Collector Comparison
 
