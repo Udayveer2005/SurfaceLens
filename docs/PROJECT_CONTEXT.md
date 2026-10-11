@@ -48,9 +48,10 @@ version, documented, evidence[].
   Caveat: real servers can be case-sensitive; add a test case for this.
 
 ## Current status (be honest)
-Done: repo, Finding model, path helpers, Docker test target, ground-truth, HTTP probe, tests.
-The probe only tried a hand-written path list, so it has NOT discovered anything yet.
-Real discovery starts with the JS extractor and crawler.
+Done: repo, Finding model, path helpers, Docker test target, ground-truth, HTTP probe, 
+JavaScript extractor, Playwright crawler, tests.
+Discovery collectors working: HTTP probe (systematic enumeration), JS extractor (static analysis), 
+Playwright crawler (dynamic browser-based discovery).
 Not built: OpenAPI comparison, correlation, classification, scoring, graph, backend, dashboard.
 
 ## Testing

@@ -3,3 +3,4 @@ dnspython>=2.6
 pydantic>=2.7
 pyyaml>=6.0
 pytest>=8.0
+playwright>=1.40
