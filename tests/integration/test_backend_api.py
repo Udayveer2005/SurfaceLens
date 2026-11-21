@@ -40,13 +40,14 @@ def test_health_endpoint(api_client):
     assert data["status"] == "healthy"
 
 
-def test_root_endpoint(api_client):
-    """Root endpoint should return service info."""
+def test_root_endpoint_serves_landing_page(api_client):
+    """Root endpoint should serve the landing page."""
     response = api_client.get("/")
     assert response.status_code == 200
-    data = response.json()
-    assert data["service"] == "SurfaceLens API"
-    assert "version" in data
+    assert "text/html" in response.headers["content-type"]
+    assert "Every API You Don't" in response.text
+    assert "Risk You Can't Manage" in response.text
+    assert "Launch Scanner" in response.text
 
 
 def test_create_scan(api_client, test_target_available):
@@ -54,6 +55,7 @@ def test_create_scan(api_client, test_target_available):
     payload = {
         "target_url": TEST_TARGET,
         "collectors": ["http_probe"],
+        "delay": 0,
     }
 
     response = api_client.post("/scans", json=payload)
@@ -71,6 +73,7 @@ def test_get_scan_status(api_client, test_target_available):
     payload = {
         "target_url": TEST_TARGET,
         "collectors": ["http_probe"],
+        "delay": 0,
     }
     create_response = api_client.post("/scans", json=payload)
     scan_id = create_response.json()["scan_id"]
@@ -91,6 +94,7 @@ def test_scan_completes_successfully(api_client, test_target_available):
         "target_url": TEST_TARGET,
         "collectors": ["http_probe"],
         "openapi_file": "test-environment/api-target/openapi.yaml",
+        "delay": 0,
     }
     create_response = api_client.post("/scans", json=payload)
     scan_id = create_response.json()["scan_id"]
@@ -123,6 +127,7 @@ def test_get_scan_results(api_client, test_target_available):
         "target_url": TEST_TARGET,
         "collectors": ["http_probe"],
         "openapi_file": "test-environment/api-target/openapi.yaml",
+        "delay": 0,
     }
     create_response = api_client.post("/scans", json=payload)
     scan_id = create_response.json()["scan_id"]
@@ -165,6 +170,7 @@ def test_filter_by_category(api_client, test_target_available):
         "target_url": TEST_TARGET,
         "collectors": ["http_probe"],
         "openapi_file": "test-environment/api-target/openapi.yaml",
+        "delay": 0,
     }
     create_response = api_client.post("/scans", json=payload)
     scan_id = create_response.json()["scan_id"]
@@ -208,6 +214,7 @@ def test_results_not_ready(api_client, test_target_available):
     payload = {
         "target_url": TEST_TARGET,
         "collectors": ["http_probe"],
+        "delay": 0,
     }
     create_response = api_client.post("/scans", json=payload)
     scan_id = create_response.json()["scan_id"]
@@ -226,6 +233,7 @@ def test_scan_with_multiple_collectors(api_client, test_target_available):
         "target_url": TEST_TARGET,
         "collectors": ["http_probe", "crawler"],
         "openapi_file": "test-environment/api-target/openapi.yaml",
+        "delay": 0,
         "max_pages": 2,
     }
     create_response = api_client.post("/scans", json=payload)
@@ -254,6 +262,7 @@ def test_summary_structure(api_client, test_target_available):
         "target_url": TEST_TARGET,
         "collectors": ["http_probe"],
         "openapi_file": "test-environment/api-target/openapi.yaml",
+        "delay": 0,
     }
     create_response = api_client.post("/scans", json=payload)
     scan_id = create_response.json()["scan_id"]

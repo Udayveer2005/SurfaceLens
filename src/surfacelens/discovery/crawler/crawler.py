@@ -20,6 +20,8 @@ def crawl(
     max_pages: int = 10,
     timeout: float = 30000,
     headless: bool = True,
+    verify_ssl: bool = True,
+    custom_headers: dict[str, str] | None = None,
 ) -> list[Finding]:
     """
     Crawl a web application and discover API endpoints.
@@ -40,7 +42,10 @@ def crawl(
 
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=headless)
-        context = browser.new_context(ignore_https_errors=True)
+        context = browser.new_context(
+            ignore_https_errors=not verify_ssl,
+            extra_http_headers=custom_headers or {},
+        )
         page = context.new_page()
 
         # Intercept all network requests
