@@ -19,9 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from surfacelens.correlation import correlate, CorrelatedFinding, EndpointCategory
-from surfacelens.discovery.crawler import crawl
-from surfacelens.discovery.http.probe import probe
-from surfacelens.discovery.javascript.extractor import extract
+from surfacelens.discovery.recon import recon
 from surfacelens.models import Finding
 
 # Regex to find <script src="..."> tags in HTML.
@@ -63,18 +61,21 @@ class ScanRequest(BaseModel):
     target_url: str = Field(..., description="Target URL to scan (e.g., http://localhost:8000)")
     openapi_file: Optional[str] = Field(None, description="Path to OpenAPI spec file")
     collectors: List[str] = Field(
-        default=["http_probe"],
-        description="Collectors to run: http_probe, js_extractor, crawler"
+        default=["recon"],
+        description="Recon collector selection; deep collectors run after review"
     )
     max_pages: int = Field(10, description="Max pages for crawler (if enabled)")
-    delay: float = Field(0.1, description="Delay between probe requests in seconds (politeness)")
+    delay: float = Field(0.5, description="Delay between requests in seconds (politeness)")
     verify_ssl: bool = Field(True, description="Verify SSL certificates")
     custom_headers: Dict[str, str] = Field(default_factory=dict, description="Custom headers to send with requests (e.g. Authorization)")
+    authorized: bool = Field(..., description="Confirm you own or are authorized to test this target")
+    authorization_allowlist: List[str] = Field(default_factory=list, description="Approved hostnames or URL prefixes for this scan")
 
 
 class ScanStatus(str, Enum):
     PENDING = "pending"
     RUNNING = "running"
+    AWAITING_REVIEW = "awaiting_review"
     COMPLETED = "completed"
     FAILED = "failed"
 
@@ -82,11 +83,14 @@ class ScanStatus(str, Enum):
 class ScanResponse(BaseModel):
     scan_id: str
     status: ScanStatus
+    phase: str
     target_url: str
     created_at: datetime
     completed_at: Optional[datetime] = None
     total_findings: int = 0
     error: Optional[str] = None
+    spec_loaded: bool = False
+    recon_metadata: dict = Field(default_factory=dict)
 
 
 class FindingResponse(BaseModel):
@@ -110,6 +114,12 @@ class ScanResultResponse(BaseModel):
     scan: ScanResponse
     findings: List[FindingResponse]
     summary: dict
+
+
+class ReconResultResponse(BaseModel):
+    scan: ScanResponse
+    findings: List[dict]
+    metadata: dict
 
 
 # In-memory storage (replace with DB in production)
@@ -159,22 +169,28 @@ def health():
 
 @app.post("/scans", response_model=ScanResponse)
 def create_scan(request: ScanRequest, background_tasks: BackgroundTasks):
-    """
-    Create a new scan job.
+    """Create a recon scan after explicit authorization confirmation."""
+    if not request.authorized:
+        raise HTTPException(status_code=403, detail="Authorization confirmation is required")
+    if not request.authorization_allowlist:
+        raise HTTPException(status_code=403, detail="An authorization allowlist entry is required")
+    target = request.target_url.rstrip("/")
+    if not any(target == entry.rstrip("/") or target.startswith(entry.rstrip("/") + "/") for entry in request.authorization_allowlist):
+        raise HTTPException(status_code=403, detail="Target is not in the authorization allowlist")
 
-    The scan runs asynchronously in the background.
-    Use GET /scans/{scan_id} to check status and retrieve results.
-    """
     scan_id = str(uuid4())
 
     scan = {
         "scan_id": scan_id,
         "status": ScanStatus.PENDING,
+        "phase": "recon",
         "target_url": request.target_url,
         "created_at": datetime.utcnow(),
         "completed_at": None,
         "total_findings": 0,
         "error": None,
+        "spec_loaded": bool(request.openapi_file),
+        "recon_metadata": {},
         "request": request,
     }
 
@@ -187,71 +203,25 @@ def create_scan(request: ScanRequest, background_tasks: BackgroundTasks):
 
 
 def run_scan(scan_id: str, request: ScanRequest):
-    """Background task to run the scan."""
+    """Run only Phase 1 recon and pause for keyword review."""
     try:
         scans_db[scan_id]["status"] = ScanStatus.RUNNING
-
-        # Collect findings from enabled collectors
-        all_findings: List[Finding] = []
-
-        if "http_probe" in request.collectors:
-            all_findings.extend(probe(
-                request.target_url,
-                timeout=8.0,
-                delay=request.delay,
-                verify_ssl=request.verify_ssl,
-                custom_headers=request.custom_headers or {},
-            ))
-
-        if "js_extractor" in request.collectors and request.target_url:
-            host = urlsplit(request.target_url).netloc
-            # Discover real JS bundles from the root page instead of guessing /static/app.js.
-            js_urls = _discover_js_bundles(
-                request.target_url,
-                verify_ssl=request.verify_ssl,
-                headers=request.custom_headers,
-            )
-            # Fall back to a small set of common paths if the page had no script tags.
-            if not js_urls:
-                fallback_paths = ["/static/app.js", "/bundle.js", "/js/app.js", "/assets/main.js", "/app.js"]
-                for fp in fallback_paths:
-                    js_urls.append(urljoin(request.target_url, fp))
-            for js_url in js_urls:
-                try:
-                    r = httpx.get(
-                        js_url,
-                        timeout=8.0,
-                        verify=request.verify_ssl,
-                        follow_redirects=True,
-                        headers=request.custom_headers or {},
-                    )
-                    if r.status_code == 200:
-                        all_findings.extend(extract(r.text, host=host, asset=host, js_url=js_url))
-                except Exception:
-                    pass
-
-        if "crawler" in request.collectors:
-            all_findings.extend(crawl(
-                request.target_url,
-                max_pages=request.max_pages,
-                verify_ssl=request.verify_ssl,
-                custom_headers=request.custom_headers or {},
-            ))
-
-        # Correlate findings
-        openapi_path = Path(request.openapi_file) if request.openapi_file else None
-        correlated = correlate(all_findings, openapi_path)
-
-        # Store results
-        findings_db[scan_id] = correlated
-
-        # Update scan status
+        findings, metadata = recon(
+            request.target_url,
+            timeout=8.0,
+            verify_ssl=request.verify_ssl,
+            custom_headers=request.custom_headers or {},
+            max_pages=request.max_pages,
+        )
+        findings_db[scan_id] = findings
         scans_db[scan_id].update({
-            "status": ScanStatus.COMPLETED,
+            "status": ScanStatus.AWAITING_REVIEW,
+            "phase": "recon",
             "completed_at": datetime.utcnow(),
-            "total_findings": len(correlated),
+            "total_findings": len(findings),
+            "recon_metadata": metadata,
+            "spec_loaded": bool(request.openapi_file or metadata.get("spec_detected")),
         })
-
     except Exception as e:
         scans_db[scan_id].update({
             "status": ScanStatus.FAILED,
@@ -267,6 +237,21 @@ def get_scan(scan_id: str):
         raise HTTPException(status_code=404, detail="Scan not found")
 
     return ScanResponse(**scans_db[scan_id])
+
+
+@app.get("/scans/{scan_id}/recon", response_model=ReconResultResponse)
+def get_recon_results(scan_id: str):
+    """Return Phase 1 recon findings for review before deep scanning."""
+    if scan_id not in scans_db:
+        raise HTTPException(status_code=404, detail="Scan not found")
+    scan = scans_db[scan_id]
+    if scan["phase"] != "recon":
+        raise HTTPException(status_code=409, detail="Recon results are no longer the active phase")
+    return ReconResultResponse(
+        scan=ScanResponse(**scan),
+        findings=[finding.model_dump(mode="json") for finding in findings_db.get(scan_id, [])],
+        metadata=scan.get("recon_metadata", {}),
+    )
 
 
 @app.get("/scans/{scan_id}/results", response_model=ScanResultResponse)
