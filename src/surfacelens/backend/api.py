@@ -4,12 +4,15 @@ SurfaceLens Backend API
 REST API for running scans and querying endpoint findings.
 """
 
+import re
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional
+from urllib.parse import urljoin, urlsplit
 from uuid import uuid4
 
+import httpx
 from fastapi import FastAPI, HTTPException, BackgroundTasks
 from fastapi.responses import JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -21,6 +24,39 @@ from surfacelens.discovery.http.probe import probe
 from surfacelens.discovery.javascript.extractor import extract
 from surfacelens.models import Finding
 
+# Regex to find <script src="..."> tags in HTML.
+_SCRIPT_SRC_RE = re.compile(r'<script[^>]+src=["\']([^"\']+)["\']', re.IGNORECASE)
+
+
+def _discover_js_bundles(
+    target_url: str,
+    verify_ssl: bool = True,
+    timeout: float = 8.0,
+    headers: Optional[Dict[str, str]] = None,
+) -> list[str]:
+    """Fetch the root page and return same-origin JS bundle URLs."""
+    host = urlsplit(target_url).netloc
+    urls: list[str] = []
+    try:
+        r = httpx.get(
+            target_url,
+            timeout=timeout,
+            follow_redirects=True,
+            verify=verify_ssl,
+            headers=headers or {},
+        )
+        for src in _SCRIPT_SRC_RE.findall(r.text):
+            if src.startswith("//"):
+                src = urlsplit(target_url).scheme + ":" + src
+            if src.startswith("/"):
+                src = urljoin(target_url, src)
+            parsed = urlsplit(src)
+            if parsed.netloc == host and parsed.path.endswith(".js"):
+                urls.append(src)
+    except Exception:
+        pass
+    return urls
+
 
 # API Models
 class ScanRequest(BaseModel):
@@ -31,6 +67,9 @@ class ScanRequest(BaseModel):
         description="Collectors to run: http_probe, js_extractor, crawler"
     )
     max_pages: int = Field(10, description="Max pages for crawler (if enabled)")
+    delay: float = Field(0.1, description="Delay between probe requests in seconds (politeness)")
+    verify_ssl: bool = Field(True, description="Verify SSL certificates")
+    custom_headers: Dict[str, str] = Field(default_factory=dict, description="Custom headers to send with requests (e.g. Authorization)")
 
 
 class ScanStatus(str, Enum):
@@ -63,7 +102,8 @@ class FindingResponse(BaseModel):
     status_codes: List[int]
     primary_status: Optional[int]
     version: Optional[str]
-    target_url: str  # Add target URL for dashboard to use in cURL generation
+    target_url: str
+    evidence: List[dict] = Field(default_factory=list)
 
 
 class ScanResultResponse(BaseModel):
@@ -102,14 +142,13 @@ def dashboard():
     return FileResponse(index_file)
 
 
-@app.get("/")
+@app.get("/", response_class=FileResponse)
 def root():
-    """Health check endpoint."""
-    return {
-        "service": "SurfaceLens API",
-        "version": "0.1.0",
-        "status": "running"
-    }
+    """Landing page."""
+    landing_file = DASHBOARD_DIR / "static" / "landing.html"
+    if landing_file.exists():
+        return FileResponse(landing_file)
+    return FileResponse(STATIC_DIR / "index.html")
 
 
 @app.get("/health")
@@ -156,18 +195,48 @@ def run_scan(scan_id: str, request: ScanRequest):
         all_findings: List[Finding] = []
 
         if "http_probe" in request.collectors:
-            all_findings.extend(probe(request.target_url))
+            all_findings.extend(probe(
+                request.target_url,
+                timeout=8.0,
+                delay=request.delay,
+                verify_ssl=request.verify_ssl,
+                custom_headers=request.custom_headers or {},
+            ))
 
         if "js_extractor" in request.collectors and request.target_url:
-            # Extract from common JS locations
-            js_url = f"{request.target_url}/static/app.js"
-            try:
-                all_findings.extend(extract(js_url, request.target_url))
-            except:
-                pass  # JS file might not exist
+            host = urlsplit(request.target_url).netloc
+            # Discover real JS bundles from the root page instead of guessing /static/app.js.
+            js_urls = _discover_js_bundles(
+                request.target_url,
+                verify_ssl=request.verify_ssl,
+                headers=request.custom_headers,
+            )
+            # Fall back to a small set of common paths if the page had no script tags.
+            if not js_urls:
+                fallback_paths = ["/static/app.js", "/bundle.js", "/js/app.js", "/assets/main.js", "/app.js"]
+                for fp in fallback_paths:
+                    js_urls.append(urljoin(request.target_url, fp))
+            for js_url in js_urls:
+                try:
+                    r = httpx.get(
+                        js_url,
+                        timeout=8.0,
+                        verify=request.verify_ssl,
+                        follow_redirects=True,
+                        headers=request.custom_headers or {},
+                    )
+                    if r.status_code == 200:
+                        all_findings.extend(extract(r.text, host=host, asset=host, js_url=js_url))
+                except Exception:
+                    pass
 
         if "crawler" in request.collectors:
-            all_findings.extend(crawl(request.target_url, max_pages=request.max_pages))
+            all_findings.extend(crawl(
+                request.target_url,
+                max_pages=request.max_pages,
+                verify_ssl=request.verify_ssl,
+                custom_headers=request.custom_headers or {},
+            ))
 
         # Correlate findings
         openapi_path = Path(request.openapi_file) if request.openapi_file else None
@@ -238,6 +307,7 @@ def get_scan_results(scan_id: str, category: Optional[str] = None):
             primary_status=f.primary_status,
             version=f.version,
             target_url=scan["target_url"],
+            evidence=[e.model_dump(mode="json") for finding in f.findings for e in finding.evidence],
         )
         for f in findings
     ]
