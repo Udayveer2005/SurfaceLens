@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 
 from surfacelens.correlation import correlate, CorrelatedFinding, EndpointCategory
 from surfacelens.backend.review import build_deep_wordlist, clean_wordlist, estimate_scan, merge_wordlist
+from surfacelens.openapi.spec import MAX_SPEC_BYTES, documented_endpoints, load_spec_text
 from surfacelens.discovery.deep_scan import deep_scan
 from surfacelens.discovery.keywords import extract_keywords
 from surfacelens.discovery.recon import recon
@@ -62,7 +63,10 @@ def _discover_js_bundles(
 # API Models
 class ScanRequest(BaseModel):
     target_url: str = Field(..., description="Target URL to scan (e.g., http://localhost:8000)")
-    openapi_file: Optional[str] = Field(None, description="Path to OpenAPI spec file")
+    openapi_file: Optional[str] = Field(None, description="Legacy local OpenAPI path")
+    spec_content: Optional[str] = Field(None, description="Uploaded OpenAPI YAML/JSON content")
+    spec_filename: Optional[str] = Field(None, description="Uploaded OpenAPI filename")
+    spec_url: Optional[str] = Field(None, description="Explicit OpenAPI URL to fetch")
     collectors: List[str] = Field(
         default=["recon"],
         description="Recon collector selection; deep collectors run after review"
@@ -207,6 +211,31 @@ def health():
     return {"status": "healthy"}
 
 
+def _load_request_spec(request: ScanRequest) -> dict | None:
+    sources = sum(bool(value) for value in (request.spec_content, request.spec_url, request.openapi_file))
+    if sources > 1:
+        raise HTTPException(status_code=400, detail="Provide only one OpenAPI source")
+    try:
+        if request.spec_content is not None:
+            return load_spec_text(request.spec_content, request.spec_filename)
+        if request.spec_url:
+            parsed = urlsplit(request.spec_url)
+            if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+                raise ValueError("Spec URL must be an HTTP or HTTPS URL")
+            response = httpx.get(request.spec_url, timeout=8.0, follow_redirects=False, verify=request.verify_ssl, headers=request.custom_headers or {})
+            if response.status_code != 200:
+                raise ValueError(f"Spec URL returned HTTP {response.status_code}")
+            if len(response.content) > MAX_SPEC_BYTES:
+                raise ValueError("OpenAPI specification exceeds the 5 MB limit")
+            return load_spec_text(response.text, parsed.path)
+        if request.openapi_file:
+            content = Path(request.openapi_file).read_text(encoding="utf-8")
+            return load_spec_text(content, request.openapi_file)
+    except (OSError, httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return None
+
+
 @app.post("/scans", response_model=ScanResponse)
 def create_scan(request: ScanRequest, background_tasks: BackgroundTasks):
     """Create a recon scan after explicit authorization confirmation."""
@@ -218,6 +247,7 @@ def create_scan(request: ScanRequest, background_tasks: BackgroundTasks):
     if not any(target == entry.rstrip("/") or target.startswith(entry.rstrip("/") + "/") for entry in request.authorization_allowlist):
         raise HTTPException(status_code=403, detail="Target is not in the authorization allowlist")
 
+    spec_document = _load_request_spec(request)
     scan_id = str(uuid4())
 
     scan = {
@@ -229,7 +259,8 @@ def create_scan(request: ScanRequest, background_tasks: BackgroundTasks):
         "completed_at": None,
         "total_findings": 0,
         "error": None,
-        "spec_loaded": bool(request.openapi_file),
+        "spec_loaded": spec_document is not None,
+        "spec_document": spec_document,
         "recon_metadata": {},
         "keywords": [],
         "review": None,
@@ -266,7 +297,8 @@ def run_scan(scan_id: str, request: ScanRequest):
             "completed_at": datetime.utcnow(),
             "total_findings": len(findings),
             "recon_metadata": metadata,
-            "spec_loaded": bool(request.openapi_file or metadata.get("spec_detected")),
+            "spec_loaded": bool(scan["spec_document"] or metadata.get("spec_detected")),
+        "spec_endpoints": len(documented_endpoints(scan["spec_document"])) if scan["spec_document"] else 0,
         })
     except Exception as e:
         scans_db[scan_id].update({
@@ -366,7 +398,7 @@ def _run_deep_scan(scan_id: str, request: ScanRequest, deep_request: DeepScanReq
             progress=update_progress,
         )
         openapi_path = Path(request.openapi_file) if request.openapi_file else None
-        findings_db[scan_id] = correlate(raw_findings, openapi_path)
+        findings_db[scan_id] = correlate(raw_findings, openapi_path, scan.get("spec_document"))
         scan["deep_scan"].update(telemetry)
         scan["status"] = ScanStatus.STOPPED if telemetry["stopped"] else ScanStatus.COMPLETED
         scan["completed_at"] = datetime.utcnow()

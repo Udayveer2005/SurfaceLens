@@ -489,12 +489,12 @@
         <span class="text-[11px] text-slate-500 mt-1 block">Enter the exact approved URL prefix or hostname scope.</span>
       </div>
 
-      <!-- OpenAPI -->
+      <!-- OpenAPI specification -->
       <div>
-        <label class="block text-xs font-medium text-slate-300 mb-1">OpenAPI Specification Path <span class="text-slate-500">(optional)</span></label>
-        <input type="text" id="scanOpenApi" value=""
-          class="w-full bg-slate-900 border border-surface-border rounded-lg px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-indigo-500 transition">
-        <span class="text-[11px] text-slate-500 mt-1 block">Leave blank to run without spec correlation (findings still classified by path heuristics)</span>
+        <label class="block text-xs font-medium text-slate-300 mb-1">OpenAPI / Swagger Specification <span class="text-slate-500">(optional)</span></label>
+        <input type="file" id="scanSpecFile" accept=".yaml,.yml,.json,application/json,text/yaml" class="block w-full text-xs text-slate-400 file:mr-3 file:rounded-lg file:border-0 file:bg-indigo-600 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-white">
+        <input type="url" id="scanSpecUrl" placeholder="Or enter an explicit https://... spec URL" class="mt-2 w-full bg-slate-900 border border-surface-border rounded-lg px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-indigo-500 transition">
+        <span id="specUploadStatus" class="text-[11px] text-slate-500 mt-1 block">YAML/JSON only, maximum 5 MB. External $ref values are never resolved.</span>
       </div>
 
       <!-- Collectors -->
@@ -1190,12 +1190,23 @@
     return headers;
   }
 
+  async function readSpecUpload() {
+    const file = document.getElementById('scanSpecFile').files[0];
+    if (!file) return { content: null, filename: null };
+    if (!/\.(yaml|yml|json)$/i.test(file.name)) throw new Error('Spec must be a .yaml, .yml, or .json file.');
+    if (file.size > 5 * 1024 * 1024) throw new Error('Spec exceeds the 5 MB limit.');
+    return { content: await file.text(), filename: file.name };
+  }
+
   async function handleStartScan(e) {
     e.preventDefault();
-    closeScanModal();
 
     const target = document.getElementById('scanTargetUrl').value.trim();
-    const openapi = document.getElementById('scanOpenApi').value.trim();
+    const specUrl = document.getElementById('scanSpecUrl').value.trim() || null;
+    let specUpload;
+    try { specUpload = await readSpecUpload(); } catch (err) { document.getElementById('specUploadStatus').textContent = err.message; return; }
+    if (specUrl && specUpload.content) { document.getElementById('specUploadStatus').textContent = 'Choose either a file or a URL, not both.'; return; }
+    closeScanModal();
     const collectors = [];
     if (document.getElementById('colProbe').checked) collectors.push('http_probe');
     if (document.getElementById('colJs').checked) collectors.push('js_extractor');
@@ -1213,7 +1224,9 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           target_url: target,
-          openapi_file: openapi || null,
+          spec_content: specUpload.content,
+          spec_filename: specUpload.filename,
+          spec_url: specUrl,
           collectors: ['recon'],
           max_pages: maxPages,
           delay,

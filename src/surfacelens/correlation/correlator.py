@@ -11,12 +11,14 @@ from typing import List, Set, Tuple
 from surfacelens.correlation.models import CorrelatedFinding, EndpointCategory
 from surfacelens.models import Finding, Source
 from surfacelens.openapi import parse_openapi
+from surfacelens.openapi.spec import canonical_path
 from surfacelens.utils.paths import normalize_path
 
 
 def correlate(
     findings: List[Finding],
     openapi_file: str | Path | None = None,
+    openapi_document: dict | None = None,
 ) -> List[CorrelatedFinding]:
     """
     Correlate findings from multiple sources and classify endpoints.
@@ -30,15 +32,18 @@ def correlate(
     """
     # Parse OpenAPI spec if provided
     documented_endpoints: Set[Tuple[str, str]] = set()
-    if openapi_file:
-        documented_endpoints = parse_openapi(openapi_file)
+    if openapi_document is not None:
+        from surfacelens.openapi.spec import documented_endpoints as extract_documented_endpoints
+        documented_endpoints = extract_documented_endpoints(openapi_document)
+    elif openapi_file:
+        documented_endpoints = {(method, canonical_path(path)) for method, path in parse_openapi(openapi_file)}
 
     # Group findings by (method, normalized_path)
     grouped = defaultdict(list)
     for finding in findings:
         if finding.path is None:
             continue
-        key = (finding.method.upper(), normalize_path(finding.path))
+        key = (finding.method.upper(), canonical_path(finding.path))
         grouped[key].append(finding)
 
     # Correlate each group
@@ -51,7 +56,7 @@ def correlate(
         correlated.append(correlated_finding)
 
     # Check for documented-but-not-observed endpoints
-    observed_keys = {(method, path) for method, path in grouped.keys()}
+    observed_keys = {(method, canonical_path(path)) for method, path in grouped.keys()}
     for method, path in documented_endpoints:
         if (method, path) not in observed_keys:
             # Create a placeholder CorrelatedFinding
