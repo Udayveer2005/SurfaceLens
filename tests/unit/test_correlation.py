@@ -25,6 +25,14 @@ def test_classify_documented_endpoint():
     assert category == EndpointCategory.ALIGNED
 
 
+def test_classify_drift_endpoint():
+    """Endpoints where path is in spec but method is undocumented should be DRIFT."""
+    category = _classify_endpoint(
+        "DELETE", "/api/users", is_documented=False, version=None, status=200, has_openapi=True, path_documented=True
+    )
+    assert category == EndpointCategory.DRIFT
+
+
 def test_classify_legacy_endpoint():
     """Versioned undocumented endpoints should be LEGACY."""
     category = _classify_endpoint("GET", "/api/v1/users", is_documented=False, version="v1", status=200, has_openapi=True)
@@ -132,3 +140,32 @@ def test_confidence_validation():
         assert False, "Should have raised validation error"
     except:
         pass  # Expected
+
+
+def test_correlate_detects_drift():
+    """Correlate should classify undocumented methods on documented paths as DRIFT."""
+    from surfacelens.correlation.correlator import correlate
+    from surfacelens.models import Finding, Source
+
+    findings = [
+        Finding(
+            asset="localhost",
+            host="localhost",
+            path="/api/users",
+            method="DELETE",
+            source=Source.HTTP,
+            status=200,
+        )
+    ]
+    spec_document = {
+        "openapi": "3.0.0",
+        "paths": {
+            "/api/users": {
+                "get": {"responses": {"200": {"description": "OK"}}},
+            }
+        },
+    }
+    results = correlate(findings, openapi_document=spec_document)
+    drift_finding = next((f for f in results if f.method == "DELETE" and f.path == "/api/users"), None)
+    assert drift_finding is not None
+    assert drift_finding.category == EndpointCategory.DRIFT
