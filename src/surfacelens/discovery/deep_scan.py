@@ -92,7 +92,22 @@ def deep_scan(
                 break
             if status in baselines[directory] or status == 404:
                 continue
+
             content_type = response.headers.get("content-type", "")
+            content_type_lower = content_type.lower()
+            # Skip media, binary, stylesheets, and HTML web pages (not APIs)
+            if any(content_type_lower.startswith(prefix) for prefix in (
+                "image/", "video/", "audio/", "font/", "text/css"
+            )):
+                continue
+            if "text/html" in content_type_lower and path != "/":
+                continue
+            if any(path.lower().endswith(ext) for ext in (
+                ".webp", ".avif", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico",
+                ".css", ".js", ".map", ".woff", ".woff2", ".ttf", ".pdf"
+            )):
+                continue
+
             raw = {"content_type": content_type}
             allow = response.headers.get("allow")
             if allow:

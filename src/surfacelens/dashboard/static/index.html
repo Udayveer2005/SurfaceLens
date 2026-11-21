@@ -120,6 +120,10 @@
         <div class="flex items-center gap-2">
           <!-- Export buttons (shown when results loaded) -->
           <div id="exportControls" class="hidden items-center gap-1.5">
+            <button onclick="exportWordlist()" title="Download wordlist of candidate and discovered paths" class="px-2.5 py-1.5 text-[11px] font-semibold rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 transition flex items-center gap-1">
+              <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
+              Wordlist
+            </button>
             <button onclick="exportJSON()" class="px-2.5 py-1.5 text-[11px] font-semibold rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition flex items-center gap-1">
               <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
               JSON
@@ -218,8 +222,27 @@
               </div>
               <div class="rounded-xl border border-surface-border bg-slate-900/50 p-4">
                 <label class="block text-xs font-medium text-slate-300 mb-2">Bundled list</label>
-                <select id="bundledList" onchange="refreshReviewEstimate()" class="w-full bg-slate-950 border border-surface-border rounded-lg px-3 py-2 text-xs text-white"><option value="small">Small</option><option value="api">API comprehensive</option></select>
-                <div class="mt-4 space-y-2 text-xs"><div class="flex justify-between"><span class="text-slate-500">Candidates</span><strong id="reviewCandidateCount" class="font-mono text-white">--</strong></div><div class="flex justify-between"><span class="text-slate-500">Requests</span><strong id="reviewRequestCount" class="font-mono text-white">--</strong></div><div class="flex justify-between"><span class="text-slate-500">Estimated time</span><strong id="reviewTimeEstimate" class="font-mono text-cyan-300">--</strong></div></div>
+                <select id="bundledList" onchange="refreshReviewEstimate()" class="w-full bg-slate-950 border border-surface-border rounded-lg px-3 py-2 text-xs text-white"><option value="small">Small (20 endpoints)</option><option value="api">API comprehensive</option></select>
+                <div class="mt-3 grid grid-cols-2 gap-2">
+                  <div>
+                    <label class="block text-[11px] font-medium text-slate-400 mb-1">Max Requests</label>
+                    <select id="deepMaxRequests" onchange="refreshReviewEstimate()" class="w-full bg-slate-950 border border-surface-border rounded-lg px-2.5 py-1.5 text-xs text-white">
+                      <option value="150">150 (Fast)</option>
+                      <option value="300" selected>300 (Standard)</option>
+                      <option value="1000">1,000 (Deep)</option>
+                      <option value="5000">5,000 (Max)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-medium text-slate-400 mb-1">Pacing / Delay</label>
+                    <select id="deepDelay" onchange="refreshReviewEstimate()" class="w-full bg-slate-950 border border-surface-border rounded-lg px-2.5 py-1.5 text-xs text-white">
+                      <option value="0.1">0.1s (Quick)</option>
+                      <option value="0.25" selected>0.25s (Balanced)</option>
+                      <option value="0.5">0.5s (Polite)</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="mt-4 space-y-2 text-xs"><div class="flex justify-between"><span class="text-slate-500">Candidates</span><strong id="reviewCandidateCount" class="font-mono text-white">--</strong></div><div class="flex justify-between"><span class="text-slate-500">Requests (Capped)</span><strong id="reviewRequestCount" class="font-mono text-white">--</strong></div><div class="flex justify-between"><span class="text-slate-500">Estimated time</span><strong id="reviewTimeEstimate" class="font-mono text-cyan-300">--</strong></div></div>
                 <button onclick="submitKeywordReview()" class="w-full mt-5 px-3 py-2.5 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg shadow-indigo-600/20">Save review & prepare deep scan</button>
                 <button id="startDeepButton" onclick="startDeepScan()" disabled class="w-full mt-2 px-3 py-2.5 text-xs font-semibold rounded-lg bg-cyan-600/40 text-cyan-100 disabled:opacity-40 disabled:cursor-not-allowed">Run deep scan</button>
                 <button id="stopDeepButton" onclick="stopDeepScan()" class="hidden w-full mt-2 px-3 py-2.5 text-xs font-semibold rounded-lg bg-rose-600 hover:bg-rose-500 text-white">Stop deep scan</button>
@@ -878,33 +901,41 @@
   function refreshReviewEstimate() {
     const bundled = document.getElementById('bundledList')?.value || 'small';
     const bundledCount = bundled === 'api' ? 263 : 20;
+    const maxReq = parseInt(document.getElementById('deepMaxRequests')?.value || '300');
+    const delay = parseFloat(document.getElementById('deepDelay')?.value || '0.25');
     const approved = reviewKeywords.filter(item => item.approved).map(item => item.keyword);
     const uploaded = cleanClientWordlist(reviewUploadedText);
     const candidates = new Set([...Array(bundledCount).keys()].map(String));
     approved.concat(uploaded).forEach(item => candidates.add(item));
     const count = candidates.size;
+    const cappedRequests = Math.min(count * 6, maxReq);
     document.getElementById('reviewCandidateCount').textContent = count;
-    document.getElementById('reviewRequestCount').textContent = count;
-    document.getElementById('reviewTimeEstimate').textContent = `${(count * reviewDelay).toFixed(1)}s`;
+    document.getElementById('reviewRequestCount').textContent = cappedRequests;
+    document.getElementById('reviewTimeEstimate').textContent = `${(cappedRequests * delay).toFixed(0)}s`;
   }
 
   async function submitKeywordReview() {
     if (!currentScanId) return;
     const status = document.getElementById('reviewSubmitStatus');
     status.textContent = 'Saving review...';
+    const delay = parseFloat(document.getElementById('deepDelay')?.value || '0.25');
     const approved = reviewKeywords.filter(item => item.approved).map(item => item.keyword);
-    const response = await fetch(`/scans/${currentScanId}/review`, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ approved_keywords: approved, uploaded_wordlist: reviewUploadedText, uploaded_filename: reviewUploadedFilename, bundled_list: document.getElementById('bundledList').value, delay: reviewDelay }) });
+    const response = await fetch(`/scans/${currentScanId}/review`, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ approved_keywords: approved, uploaded_wordlist: reviewUploadedText, uploaded_filename: reviewUploadedFilename, bundled_list: document.getElementById('bundledList').value, delay: delay }) });
     const data = await response.json();
     if (!response.ok) { status.textContent = data.detail || 'Review could not be saved.'; return; }
     status.textContent = `Saved ${data.merged_candidates.length} candidates. Deep scan is ready to start.`;
     document.getElementById('startDeepButton').classList.remove('hidden');
     document.getElementById('startDeepButton').disabled = false;
+    document.getElementById('downloadWordlistButton').href = `/scans/${currentScanId}/wordlist`;
+    document.getElementById('downloadWordlistButton').classList.remove('hidden');
   }
 
   async function startDeepScan() {
     if (!currentScanId) return;
     const status = document.getElementById('reviewSubmitStatus');
-    const response = await fetch(`/scans/${currentScanId}/deep`, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ concurrency: 5, delay: reviewDelay, max_requests: 5000 }) });
+    const maxReq = parseInt(document.getElementById('deepMaxRequests')?.value || '300');
+    const delay = parseFloat(document.getElementById('deepDelay')?.value || '0.25');
+    const response = await fetch(`/scans/${currentScanId}/deep`, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ concurrency: 5, delay: delay, max_requests: maxReq }) });
     const data = await response.json();
     if (!response.ok) { status.textContent = data.detail || 'Deep scan could not start.'; return; }
     document.getElementById('startDeepButton').classList.add('hidden');
@@ -1332,6 +1363,26 @@
   }
 
   // --- Export ---
+  async function exportWordlist() {
+    if (currentScanId) {
+      try {
+        const resp = await fetch(`/scans/${currentScanId}/wordlist`);
+        if (resp.ok) {
+          const text = await resp.text();
+          downloadFile('surfacelens-wordlist.txt', text, 'text/plain');
+          return;
+        }
+      } catch (err) {}
+    }
+    // Fallback: export observed paths
+    const paths = [...new Set(allFindings.map(f => f.path).filter(Boolean))].sort();
+    if (!paths.length) {
+      alert('No endpoints or wordlist available to download.');
+      return;
+    }
+    downloadFile('surfacelens-wordlist.txt', paths.join('\n'), 'text/plain');
+  }
+
   function exportJSON() {
     const data = JSON.stringify(allFindings, null, 2);
     downloadFile('surfacelens-findings.json', data, 'application/json');
