@@ -15,6 +15,13 @@ from surfacelens.openapi.spec import canonical_path
 from surfacelens.utils.paths import normalize_path
 
 
+_STATIC_ASSET_EXTENSIONS = (
+    ".webp", ".avif", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico",
+    ".css", ".js", ".map", ".woff", ".woff2", ".ttf", ".eot", ".otf",
+    ".mp4", ".webm", ".mp3", ".pdf", ".zip", ".tar", ".gz"
+)
+
+
 def correlate(
     findings: List[Finding],
     openapi_file: str | Path | None = None,
@@ -43,7 +50,10 @@ def correlate(
     for finding in findings:
         if finding.path is None:
             continue
-        key = (finding.method.upper(), canonical_path(finding.path))
+        cpath = canonical_path(finding.path)
+        if any(cpath.lower().endswith(ext) for ext in _STATIC_ASSET_EXTENSIONS):
+            continue
+        key = (finding.method.upper(), cpath)
         grouped[key].append(finding)
 
     # Correlate each group

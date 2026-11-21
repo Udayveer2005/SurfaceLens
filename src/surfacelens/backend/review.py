@@ -82,7 +82,15 @@ def merge_wordlist(
 def build_deep_wordlist(merged: list[str], discovered_paths: list[str]) -> list[str]:
     """Expand reviewed candidates with path, version, parent, and suffix variants."""
     suffixes = ("me", "all", "count", "export", "admin", "debug", "internal")
-    seeds = list(merged) + list(discovered_paths)
+    # Filter out static files, images, stylesheets from discovered paths
+    clean_discovered = [
+        p for p in discovered_paths
+        if not any(p.lower().split("?")[0].endswith(ext) for ext in (
+            ".webp", ".avif", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico",
+            ".css", ".js", ".map", ".woff", ".woff2", ".ttf", ".pdf", ".xml", ".html", ".htm"
+        ))
+    ]
+    seeds = list(merged) + clean_discovered
     expanded: list[str] = []
     for seed in seeds:
         value = re.sub(r"[\x00-\x1f\x7f]", "", seed).strip().lower()

@@ -97,22 +97,12 @@ def recon(
                     script_findings = extract(script.text, host=host, asset=host, js_url=script_url)
                     findings.extend(script_findings)
                     metadata.setdefault("js_paths", []).extend(f.path for f in script_findings if f.path)
-                    findings.append(_finding(
-                        host, parsed.path, script.status_code, Source.JAVASCRIPT,
-                        f"Recon JavaScript bundle -> {script.status_code}",
-                        {"js_url": script_url, "content_type": script.headers.get("content-type", "")},
-                    ))
                     source_map = _SOURCE_MAP_RE.search(script.text)
                     if source_map:
                         map_url = urljoin(script_url, source_map.group(1))
                         map_response = client.get(map_url)
                         if map_response.status_code == 200:
                             metadata["sourcemaps"].append(map_url)
-                            findings.append(_finding(
-                                host, urlsplit(map_url).path, map_response.status_code, Source.JAVASCRIPT,
-                                f"Recon source map -> {map_response.status_code}",
-                                {"sourcemap_url": map_url},
-                            ))
             except httpx.HTTPError as exc:
                 metadata["errors"].append(f"script {script_url}: {exc}")
 
@@ -133,7 +123,14 @@ def recon(
                         if parsed.netloc == host:
                             path = normalize_path(parsed.path)
                             metadata["sitemap_paths"].append(path)
-                            findings.append(_finding(host, path, None, Source.HTTP, f"Sitemap entry: {path}"))
+                            # Only record sitemap entries that look like APIs, never static files
+                            path_lower = path.lower()
+                            if not any(path_lower.endswith(ext) for ext in (
+                                ".webp", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico",
+                                ".css", ".js", ".pdf", ".xml", ".txt"
+                            )):
+                                if any(prefix in path_lower for prefix in ("/api/", "/v1/", "/v2/", "/graphql", "/wp-json/")):
+                                    findings.append(_finding(host, path, None, Source.HTTP, f"Sitemap API entry: {path}"))
             except httpx.HTTPError as exc:
                 metadata["errors"].append(f"{metadata_path}: {exc}")
 

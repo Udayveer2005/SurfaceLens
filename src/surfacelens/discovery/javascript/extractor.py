@@ -30,9 +30,16 @@ _PLAIN_PATH_RE = re.compile(r'(["\'])(/[a-zA-Z0-9_/.-]+)\1')
 _CONCAT_RE = re.compile(r'\b(\w+)\s*\+\s*(["\'])(/[a-zA-Z0-9_/.-]+)\2')
 
 
+_STATIC_EXTENSIONS = (
+    ".js", ".css", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico",
+    ".woff", ".woff2", ".ttf", ".eot", ".otf", ".map", ".webp", ".avif",
+    ".mp4", ".mp3", ".pdf", ".zip", ".tar", ".gz"
+)
+
+
 def _looks_like_path(s: str) -> bool:
-    """Return True if s is plausibly an API path rather than a MIME type or
-    file extension string."""
+    """Return True if s is plausibly an API path rather than a MIME type,
+    static file asset, or file extension string."""
     # Must start with "/" and contain at least one more segment.
     if not s.startswith("/") or s.count("/") < 2:
         return False
@@ -41,6 +48,10 @@ def _looks_like_path(s: str) -> bool:
         return False
     # Skip placeholder/documentation patterns like "/api/..."
     if "..." in s:
+        return False
+    # Skip static frontend assets (scripts, stylesheets, images, fonts)
+    lower = s.lower().split("?", 1)[0].split("#", 1)[0]
+    if any(lower.endswith(ext) for ext in _STATIC_EXTENSIONS):
         return False
     return True
 

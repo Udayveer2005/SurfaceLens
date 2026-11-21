@@ -11,6 +11,8 @@ _STOP_WORDS = {
     "dev", "file", "from", "get", "html", "http", "https", "image", "images",
     "js", "json", "map", "of", "on", "page", "post", "put", "response", "src",
     "static", "the", "to", "url", "v", "www", "xml", "yaml", "yml",
+    "wp", "content", "themes", "includes", "plugins", "jquery", "bootstrap",
+    "min", "bundle", "dist", "vendor", "node", "modules",
 }
 _HASH_RE = re.compile(r"^(?:[a-f0-9]{8,}|[a-z0-9]*\d[a-z0-9]*\d[a-z0-9]*)$", re.IGNORECASE)
 _CAMEL_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")

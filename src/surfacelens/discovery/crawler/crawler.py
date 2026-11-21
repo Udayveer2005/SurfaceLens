@@ -57,16 +57,25 @@ def crawl(
             if parsed.netloc != host:
                 return
 
-            # Skip static assets (images, CSS, fonts, etc.)
-            if any(parsed.path.endswith(ext) for ext in [
-                '.png', '.jpg', '.jpeg', '.gif', '.svg', '.ico',
-                '.css', '.js', '.woff', '.woff2', '.ttf', '.eot'
+            # Skip static assets (images, CSS, fonts, media, etc.)
+            parsed_path_lower = parsed.path.lower()
+            if any(parsed_path_lower.endswith(ext) for ext in [
+                '.png', '.jpg', '.jpeg', '.gif', '.svg', '.ico', '.webp', '.avif',
+                '.css', '.js', '.woff', '.woff2', '.ttf', '.eot', '.otf', '.map',
+                '.mp4', '.webm', '.mp3', '.pdf', '.zip', '.tar', '.gz'
             ]):
                 return
 
-            method = response.request.method
-            status = response.status
-            content_type = response.headers.get('content-type', '')
+            content_type = response.headers.get('content-type', '').lower()
+            # Ignore static asset content types
+            if any(content_type.startswith(prefix) for prefix in (
+                'image/', 'video/', 'audio/', 'font/', 'text/css'
+            )):
+                return
+
+            # Ignore HTML web pages (crawler visits pages to intercept fetch/XHR, pages themselves are not APIs)
+            if 'text/html' in content_type:
+                return
 
             # Normalize the path for consistent tracking
             path = normalize_path(parsed.path)
