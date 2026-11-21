@@ -712,17 +712,27 @@
 
   async function loadScanById(scanId, targetUrl) {
     currentScanId = scanId;
+    if (scanPollTimer) clearInterval(scanPollTimer);
+    document.getElementById('scanningBanner').classList.add('hidden');
     if (targetUrl) document.getElementById('navTargetLabel').textContent = targetUrl;
     renderSidebar(allScans); // re-render to highlight active
     try {
       const resp = await fetch(`/scans/${scanId}`);
       const scan = await resp.json();
-      if (scan.status === 'completed') {
+      if (scan.status === 'completed' || scan.status === 'stopped') {
         await fetchScanResults(scanId);
       } else if (scan.status === 'awaiting_review') {
         await fetchReconResults(scanId);
       } else if (scan.status === 'running' || scan.status === 'pending') {
-        pollScan(scanId);
+        if (scan.phase === 'deep') {
+          showReconReview({ findings: [], metadata: scan.recon_metadata || {}, scan: scan });
+          document.getElementById('deepProgressPanel').classList.remove('hidden');
+          document.getElementById('startDeepButton').classList.add('hidden');
+          document.getElementById('stopDeepButton').classList.remove('hidden');
+          pollDeepProgress();
+        } else {
+          pollScan(scanId);
+        }
       }
     } catch(e) { console.error(e); }
   }
@@ -739,10 +749,16 @@
     document.getElementById('reconReview').classList.remove('hidden');
     document.getElementById('resultsContent').classList.add('hidden');
     document.getElementById('exportControls').classList.add('hidden');
+    document.getElementById('deepProgressPanel').classList.add('hidden');
+    document.getElementById('stopDeepButton').classList.add('hidden');
+    document.getElementById('startDeepButton').classList.remove('hidden');
+    document.getElementById('startDeepButton').disabled = false;
+    document.getElementById('downloadWordlistButton').classList.add('hidden');
+    document.getElementById('reviewSubmitStatus').textContent = '';
     document.getElementById('reconFindingCount').textContent = (data.findings || []).length;
-    document.getElementById('reconScriptCount').textContent = (data.metadata.scripts || []).length;
-    document.getElementById('reconSitemapCount').textContent = (data.metadata.sitemap_paths || []).length;
-    document.getElementById('reconSpecStatus').textContent = data.scan.spec_loaded ? 'Detected' : 'No spec loaded';
+    document.getElementById('reconScriptCount').textContent = (data.metadata?.scripts || []).length;
+    document.getElementById('reconSitemapCount').textContent = (data.metadata?.sitemap_paths || []).length;
+    document.getElementById('reconSpecStatus').textContent = data.scan?.spec_loaded ? 'Detected' : 'No spec loaded';
   }
 
   function showResultsContent() {
@@ -881,6 +897,7 @@
     const data = await response.json();
     if (!response.ok) { status.textContent = data.detail || 'Review could not be saved.'; return; }
     status.textContent = `Saved ${data.merged_candidates.length} candidates. Deep scan is ready to start.`;
+    document.getElementById('startDeepButton').classList.remove('hidden');
     document.getElementById('startDeepButton').disabled = false;
   }
 
@@ -912,16 +929,20 @@
       const progress = data.progress || {};
       const requested = progress.requested || 0;
       const total = progress.total || 0;
-      const percent = total ? Math.min(100, requested / total * 100) : 0;
-      document.getElementById('deepProgressLabel').textContent = `${requested} / ${total}`;
+      const percent = total ? Math.min(100, Math.round(requested / total * 100)) : 0;
+      document.getElementById('deepProgressLabel').textContent = `${Math.min(requested, total)} / ${total} (${percent}%)`;
       document.getElementById('deepProgressBar').style.width = `${percent}%`;
       if (['completed', 'stopped', 'failed'].includes(data.scan.status)) {
         clearInterval(scanPollTimer);
         document.getElementById('stopDeepButton').classList.add('hidden');
+        document.getElementById('startDeepButton').classList.remove('hidden');
+        document.getElementById('startDeepButton').disabled = false;
         document.getElementById('downloadWordlistButton').href = `/scans/${currentScanId}/wordlist`;
         document.getElementById('downloadWordlistButton').classList.remove('hidden');
         document.getElementById('reviewSubmitStatus').textContent = `Deep scan ${data.scan.status}.`;
-        if (data.scan.status === 'completed') await fetchScanResults(currentScanId);
+        if (data.scan.status === 'completed' || data.scan.status === 'stopped') {
+          await fetchScanResults(currentScanId);
+        }
       }
     }, 1000);
   }
@@ -1297,6 +1318,10 @@
           clearInterval(scanPollTimer);
           document.getElementById('scanningBanner').classList.add('hidden');
           await fetchScanResults(scanId);
+        } else if (scan.status === 'awaiting_review') {
+          clearInterval(scanPollTimer);
+          document.getElementById('scanningBanner').classList.add('hidden');
+          await fetchReconResults(scanId);
         } else if (scan.status === 'failed') {
           clearInterval(scanPollTimer);
           document.getElementById('scanningBanner').classList.add('hidden');
