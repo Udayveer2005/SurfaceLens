@@ -6,8 +6,8 @@ from surfacelens.backend.api import ScanRequest, _discover_js_bundles
 
 
 def test_scan_request_defaults_support_real_targets():
-    request = ScanRequest(target_url="https://example.test")
-    assert request.delay == 0.1
+    request = ScanRequest(target_url="https://example.test", authorized=True, authorization_allowlist=["https://example.test"])
+    assert request.delay == 0.5
     assert request.verify_ssl is True
     assert request.custom_headers == {}
 
@@ -18,6 +18,8 @@ def test_scan_request_accepts_authentication_headers():
         delay=0.5,
         verify_ssl=False,
         custom_headers={"Authorization": "Bearer token"},
+        authorized=True,
+        authorization_allowlist=["https://example.test"],
     )
     assert request.delay == 0.5
     assert request.verify_ssl is False

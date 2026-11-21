@@ -56,6 +56,8 @@ def test_create_scan(api_client, test_target_available):
         "target_url": TEST_TARGET,
         "collectors": ["http_probe"],
         "delay": 0,
+        "authorized": True,
+        "authorization_allowlist": [TEST_TARGET],
     }
 
     response = api_client.post("/scans", json=payload)
@@ -74,6 +76,8 @@ def test_get_scan_status(api_client, test_target_available):
         "target_url": TEST_TARGET,
         "collectors": ["http_probe"],
         "delay": 0,
+        "authorized": True,
+        "authorization_allowlist": [TEST_TARGET],
     }
     create_response = api_client.post("/scans", json=payload)
     scan_id = create_response.json()["scan_id"]
@@ -84,7 +88,7 @@ def test_get_scan_status(api_client, test_target_available):
 
     data = response.json()
     assert data["scan_id"] == scan_id
-    assert data["status"] in ["pending", "running", "completed"]
+    assert data["status"] in ["pending", "running", "awaiting_review"]
 
 
 def test_scan_completes_successfully(api_client, test_target_available):
@@ -95,6 +99,8 @@ def test_scan_completes_successfully(api_client, test_target_available):
         "collectors": ["http_probe"],
         "openapi_file": "test-environment/api-target/openapi.yaml",
         "delay": 0,
+        "authorized": True,
+        "authorization_allowlist": [TEST_TARGET],
     }
     create_response = api_client.post("/scans", json=payload)
     scan_id = create_response.json()["scan_id"]
@@ -105,7 +111,7 @@ def test_scan_completes_successfully(api_client, test_target_available):
         response = api_client.get(f"/scans/{scan_id}")
         status = response.json()["status"]
 
-        if status == "completed":
+        if status == "awaiting_review":
             break
         elif status == "failed":
             pytest.fail(f"Scan failed: {response.json().get('error')}")
@@ -116,18 +122,20 @@ def test_scan_completes_successfully(api_client, test_target_available):
 
     # Verify completion
     data = response.json()
-    assert data["status"] == "completed"
+    assert data["status"] == "awaiting_review"
     assert data["total_findings"] > 0
 
 
-def test_get_scan_results(api_client, test_target_available):
-    """GET /scans/{scan_id}/results should return findings."""
+def test_get_recon_results(api_client, test_target_available):
+    """GET /scans/{scan_id}/recon should return Phase 1 findings."""
     # Create and wait for scan
     payload = {
         "target_url": TEST_TARGET,
         "collectors": ["http_probe"],
         "openapi_file": "test-environment/api-target/openapi.yaml",
         "delay": 0,
+        "authorized": True,
+        "authorization_allowlist": [TEST_TARGET],
     }
     create_response = api_client.post("/scans", json=payload)
     scan_id = create_response.json()["scan_id"]
@@ -135,42 +143,31 @@ def test_get_scan_results(api_client, test_target_available):
     # Wait for completion
     for _ in range(20):
         response = api_client.get(f"/scans/{scan_id}")
-        if response.json()["status"] == "completed":
+        if response.json()["status"] == "awaiting_review":
             break
         time.sleep(0.5)
 
-    # Get results
-    response = api_client.get(f"/scans/{scan_id}/results")
+    response = api_client.get(f"/scans/{scan_id}/recon")
     assert response.status_code == 200
 
     data = response.json()
     assert "scan" in data
     assert "findings" in data
-    assert "summary" in data
-
-    # Verify findings structure
+    assert "metadata" in data
+    assert data["scan"]["phase"] == "recon"
     assert len(data["findings"]) > 0
-    finding = data["findings"][0]
-    assert "method" in finding
-    assert "path" in finding
-    assert "category" in finding
-    assert "confidence" in finding
-
-    # Verify summary
-    summary = data["summary"]
-    assert "total" in summary
-    assert "by_category" in summary
-    assert summary["total"] > 0
 
 
-def test_filter_by_category(api_client, test_target_available):
-    """GET /scans/{scan_id}/results?category=shadow should filter results."""
+def test_recon_results_not_ready_for_deep_results(api_client, test_target_available):
+    """Deep results remain unavailable until the later review/deep phase."""
     # Create and wait for scan
     payload = {
         "target_url": TEST_TARGET,
         "collectors": ["http_probe"],
         "openapi_file": "test-environment/api-target/openapi.yaml",
         "delay": 0,
+        "authorized": True,
+        "authorization_allowlist": [TEST_TARGET],
     }
     create_response = api_client.post("/scans", json=payload)
     scan_id = create_response.json()["scan_id"]
@@ -182,14 +179,9 @@ def test_filter_by_category(api_client, test_target_available):
             break
         time.sleep(0.5)
 
-    # Get SHADOW findings only (lowercase)
-    response = api_client.get(f"/scans/{scan_id}/results?category=shadow")
-    assert response.status_code == 200
-
-    data = response.json()
-    # All findings should be SHADOW category
-    for finding in data["findings"]:
-        assert finding["category"] == "shadow"
+    response = api_client.get(f"/scans/{scan_id}/results")
+    assert response.status_code == 400
+    assert "awaiting_review" in response.json()["detail"]
 
 
 def test_list_scans(api_client):
@@ -215,6 +207,8 @@ def test_results_not_ready(api_client, test_target_available):
         "target_url": TEST_TARGET,
         "collectors": ["http_probe"],
         "delay": 0,
+        "authorized": True,
+        "authorization_allowlist": [TEST_TARGET],
     }
     create_response = api_client.post("/scans", json=payload)
     scan_id = create_response.json()["scan_id"]
@@ -227,71 +221,54 @@ def test_results_not_ready(api_client, test_target_available):
         assert "not completed" in response.json()["detail"].lower()
 
 
-def test_scan_with_multiple_collectors(api_client, test_target_available):
-    """Scan with multiple collectors should merge findings."""
+def test_scan_with_multiple_collectors_runs_recon(api_client, test_target_available):
+    """Collector selection cannot bypass the Phase 1 recon gate."""
     payload = {
         "target_url": TEST_TARGET,
         "collectors": ["http_probe", "crawler"],
         "openapi_file": "test-environment/api-target/openapi.yaml",
         "delay": 0,
         "max_pages": 2,
+        "authorized": True,
+        "authorization_allowlist": [TEST_TARGET],
     }
     create_response = api_client.post("/scans", json=payload)
     scan_id = create_response.json()["scan_id"]
 
-    # Wait for completion
-    for _ in range(30):  # Crawler takes longer
+    for _ in range(30):
         response = api_client.get(f"/scans/{scan_id}")
-        if response.json()["status"] == "completed":
+        if response.json()["status"] == "awaiting_review":
             break
         time.sleep(1)
 
-    # Get results
-    response = api_client.get(f"/scans/{scan_id}/results")
+    response = api_client.get(f"/scans/{scan_id}/recon")
     assert response.status_code == 200
-
-    data = response.json()
-    # Should have findings from multiple sources
-    multi_source = any(f["source_count"] > 1 for f in data["findings"])
-    assert multi_source or len(data["findings"]) > 0  # At least got some results
+    assert response.json()["scan"]["phase"] == "recon"
 
 
-def test_summary_structure(api_client, test_target_available):
-    """Summary should contain correct category counts."""
+def test_recon_metadata_structure(api_client, test_target_available):
+    """Recon response exposes metadata without deep-scan category counts."""
     payload = {
         "target_url": TEST_TARGET,
         "collectors": ["http_probe"],
         "openapi_file": "test-environment/api-target/openapi.yaml",
         "delay": 0,
+        "authorized": True,
+        "authorization_allowlist": [TEST_TARGET],
     }
     create_response = api_client.post("/scans", json=payload)
     scan_id = create_response.json()["scan_id"]
 
-    # Wait for completion
+    # Wait for the recon phase to finish.
     for _ in range(20):
         response = api_client.get(f"/scans/{scan_id}")
-        if response.json()["status"] == "completed":
+        if response.json()["status"] == "awaiting_review":
             break
         time.sleep(0.5)
 
-    # Get results
-    response = api_client.get(f"/scans/{scan_id}/results")
+    response = api_client.get(f"/scans/{scan_id}/recon")
+    assert response.status_code == 200
     data = response.json()
-
-    summary = data["summary"]
-    by_category = summary["by_category"]
-
-    # Verify all categories present
-    assert "aligned" in by_category
-    assert "shadow" in by_category
-    assert "legacy" in by_category
-    assert "drift" in by_category
-    assert "documented_not_observed" in by_category
-
-    # Verify high_risk_count
-    expected_high_risk = by_category["shadow"] + by_category["legacy"]
-    assert summary["high_risk_count"] == expected_high_risk
-
-    # Verify total matches
-    total_from_categories = sum(by_category.values())
-    assert summary["total"] == total_from_categories
+    assert "metadata" in data
+    assert "spec_candidates" in data["metadata"]
+    assert "sitemap_paths" in data["metadata"]

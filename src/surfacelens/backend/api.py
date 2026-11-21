@@ -14,14 +14,16 @@ from uuid import uuid4
 
 import httpx
 from fastapi import FastAPI, HTTPException, BackgroundTasks
-from fastapi.responses import JSONResponse, FileResponse
+from fastapi.responses import JSONResponse, FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from surfacelens.correlation import correlate, CorrelatedFinding, EndpointCategory
-from surfacelens.discovery.crawler import crawl
-from surfacelens.discovery.http.probe import probe
-from surfacelens.discovery.javascript.extractor import extract
+from surfacelens.backend.review import build_deep_wordlist, clean_wordlist, estimate_scan, merge_wordlist
+from surfacelens.openapi.spec import MAX_SPEC_BYTES, documented_endpoints, load_spec_text
+from surfacelens.discovery.deep_scan import deep_scan
+from surfacelens.discovery.keywords import extract_keywords
+from surfacelens.discovery.recon import recon
 from surfacelens.models import Finding
 
 # Regex to find <script src="..."> tags in HTML.
@@ -61,32 +63,42 @@ def _discover_js_bundles(
 # API Models
 class ScanRequest(BaseModel):
     target_url: str = Field(..., description="Target URL to scan (e.g., http://localhost:8000)")
-    openapi_file: Optional[str] = Field(None, description="Path to OpenAPI spec file")
+    openapi_file: Optional[str] = Field(None, description="Legacy local OpenAPI path")
+    spec_content: Optional[str] = Field(None, description="Uploaded OpenAPI YAML/JSON content")
+    spec_filename: Optional[str] = Field(None, description="Uploaded OpenAPI filename")
+    spec_url: Optional[str] = Field(None, description="Explicit OpenAPI URL to fetch")
     collectors: List[str] = Field(
-        default=["http_probe"],
-        description="Collectors to run: http_probe, js_extractor, crawler"
+        default=["recon"],
+        description="Recon collector selection; deep collectors run after review"
     )
     max_pages: int = Field(10, description="Max pages for crawler (if enabled)")
-    delay: float = Field(0.1, description="Delay between probe requests in seconds (politeness)")
+    delay: float = Field(0.5, description="Delay between requests in seconds (politeness)")
     verify_ssl: bool = Field(True, description="Verify SSL certificates")
     custom_headers: Dict[str, str] = Field(default_factory=dict, description="Custom headers to send with requests (e.g. Authorization)")
+    authorized: bool = Field(..., description="Confirm you own or are authorized to test this target")
+    authorization_allowlist: List[str] = Field(default_factory=list, description="Approved hostnames or URL prefixes for this scan")
 
 
 class ScanStatus(str, Enum):
     PENDING = "pending"
     RUNNING = "running"
+    AWAITING_REVIEW = "awaiting_review"
     COMPLETED = "completed"
+    STOPPED = "stopped"
     FAILED = "failed"
 
 
 class ScanResponse(BaseModel):
     scan_id: str
     status: ScanStatus
+    phase: str
     target_url: str
     created_at: datetime
     completed_at: Optional[datetime] = None
     total_findings: int = 0
     error: Optional[str] = None
+    spec_loaded: bool = False
+    recon_metadata: dict = Field(default_factory=dict)
 
 
 class FindingResponse(BaseModel):
@@ -110,6 +122,48 @@ class ScanResultResponse(BaseModel):
     scan: ScanResponse
     findings: List[FindingResponse]
     summary: dict
+
+
+class ReconResultResponse(BaseModel):
+    scan: ScanResponse
+    findings: List[dict]
+    metadata: dict
+
+
+class KeywordResponse(BaseModel):
+    keyword: str
+    count: int
+    sources: List[str]
+
+
+class KeywordResultResponse(BaseModel):
+    scan: ScanResponse
+    keywords: List[KeywordResponse]
+
+
+class ReviewRequest(BaseModel):
+    approved_keywords: List[str] = Field(default_factory=list)
+    uploaded_wordlist: str = ""
+    uploaded_filename: Optional[str] = None
+    bundled_list: str = "small"
+    delay: float = Field(0.5, ge=0.0)
+
+
+class ReviewResponse(BaseModel):
+    scan: ScanResponse
+    merged_candidates: List[str]
+    estimate: dict
+
+
+class DeepScanRequest(BaseModel):
+    concurrency: int = Field(5, ge=1, le=20)
+    delay: float = Field(0.5, ge=0.0)
+    max_requests: int = Field(5000, ge=1, le=100000)
+
+
+class DeepScanProgressResponse(BaseModel):
+    scan: ScanResponse
+    progress: dict
 
 
 # In-memory storage (replace with DB in production)
@@ -157,24 +211,62 @@ def health():
     return {"status": "healthy"}
 
 
+def _load_request_spec(request: ScanRequest) -> dict | None:
+    sources = sum(bool(value) for value in (request.spec_content, request.spec_url, request.openapi_file))
+    if sources > 1:
+        raise HTTPException(status_code=400, detail="Provide only one OpenAPI source")
+    try:
+        if request.spec_content is not None:
+            return load_spec_text(request.spec_content, request.spec_filename)
+        if request.spec_url:
+            parsed = urlsplit(request.spec_url)
+            if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+                raise ValueError("Spec URL must be an HTTP or HTTPS URL")
+            response = httpx.get(request.spec_url, timeout=8.0, follow_redirects=False, verify=request.verify_ssl, headers=request.custom_headers or {})
+            if response.status_code != 200:
+                raise ValueError(f"Spec URL returned HTTP {response.status_code}")
+            if len(response.content) > MAX_SPEC_BYTES:
+                raise ValueError("OpenAPI specification exceeds the 5 MB limit")
+            return load_spec_text(response.text, parsed.path)
+        if request.openapi_file:
+            content = Path(request.openapi_file).read_text(encoding="utf-8")
+            return load_spec_text(content, request.openapi_file)
+    except (OSError, httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return None
+
+
 @app.post("/scans", response_model=ScanResponse)
 def create_scan(request: ScanRequest, background_tasks: BackgroundTasks):
-    """
-    Create a new scan job.
+    """Create a recon scan after explicit authorization confirmation."""
+    if not request.authorized:
+        raise HTTPException(status_code=403, detail="Authorization confirmation is required")
+    if not request.authorization_allowlist:
+        raise HTTPException(status_code=403, detail="An authorization allowlist entry is required")
+    target = request.target_url.rstrip("/")
+    if not any(target == entry.rstrip("/") or target.startswith(entry.rstrip("/") + "/") for entry in request.authorization_allowlist):
+        raise HTTPException(status_code=403, detail="Target is not in the authorization allowlist")
 
-    The scan runs asynchronously in the background.
-    Use GET /scans/{scan_id} to check status and retrieve results.
-    """
+    spec_document = _load_request_spec(request)
     scan_id = str(uuid4())
 
     scan = {
         "scan_id": scan_id,
         "status": ScanStatus.PENDING,
+        "phase": "recon",
         "target_url": request.target_url,
         "created_at": datetime.utcnow(),
         "completed_at": None,
         "total_findings": 0,
         "error": None,
+        "spec_loaded": spec_document is not None,
+        "spec_document": spec_document,
+        "recon_metadata": {},
+        "keywords": [],
+        "review": None,
+        "deep_scan": {"requested": 0, "total": 0, "stopped": False, "terminal_status": None},
+        "stop_requested": False,
+        "generated_wordlist": [],
         "request": request,
     }
 
@@ -187,71 +279,27 @@ def create_scan(request: ScanRequest, background_tasks: BackgroundTasks):
 
 
 def run_scan(scan_id: str, request: ScanRequest):
-    """Background task to run the scan."""
+    """Run only Phase 1 recon and pause for keyword review."""
     try:
         scans_db[scan_id]["status"] = ScanStatus.RUNNING
-
-        # Collect findings from enabled collectors
-        all_findings: List[Finding] = []
-
-        if "http_probe" in request.collectors:
-            all_findings.extend(probe(
-                request.target_url,
-                timeout=8.0,
-                delay=request.delay,
-                verify_ssl=request.verify_ssl,
-                custom_headers=request.custom_headers or {},
-            ))
-
-        if "js_extractor" in request.collectors and request.target_url:
-            host = urlsplit(request.target_url).netloc
-            # Discover real JS bundles from the root page instead of guessing /static/app.js.
-            js_urls = _discover_js_bundles(
-                request.target_url,
-                verify_ssl=request.verify_ssl,
-                headers=request.custom_headers,
-            )
-            # Fall back to a small set of common paths if the page had no script tags.
-            if not js_urls:
-                fallback_paths = ["/static/app.js", "/bundle.js", "/js/app.js", "/assets/main.js", "/app.js"]
-                for fp in fallback_paths:
-                    js_urls.append(urljoin(request.target_url, fp))
-            for js_url in js_urls:
-                try:
-                    r = httpx.get(
-                        js_url,
-                        timeout=8.0,
-                        verify=request.verify_ssl,
-                        follow_redirects=True,
-                        headers=request.custom_headers or {},
-                    )
-                    if r.status_code == 200:
-                        all_findings.extend(extract(r.text, host=host, asset=host, js_url=js_url))
-                except Exception:
-                    pass
-
-        if "crawler" in request.collectors:
-            all_findings.extend(crawl(
-                request.target_url,
-                max_pages=request.max_pages,
-                verify_ssl=request.verify_ssl,
-                custom_headers=request.custom_headers or {},
-            ))
-
-        # Correlate findings
-        openapi_path = Path(request.openapi_file) if request.openapi_file else None
-        correlated = correlate(all_findings, openapi_path)
-
-        # Store results
-        findings_db[scan_id] = correlated
-
-        # Update scan status
+        findings, metadata = recon(
+            request.target_url,
+            timeout=8.0,
+            verify_ssl=request.verify_ssl,
+            custom_headers=request.custom_headers or {},
+            max_pages=request.max_pages,
+        )
+        findings_db[scan_id] = findings
+        scans_db[scan_id]["keywords"] = extract_keywords(findings, metadata)
         scans_db[scan_id].update({
-            "status": ScanStatus.COMPLETED,
+            "status": ScanStatus.AWAITING_REVIEW,
+            "phase": "recon",
             "completed_at": datetime.utcnow(),
-            "total_findings": len(correlated),
+            "total_findings": len(findings),
+            "recon_metadata": metadata,
+            "spec_loaded": bool(scan["spec_document"] or metadata.get("spec_detected")),
+        "spec_endpoints": len(documented_endpoints(scan["spec_document"])) if scan["spec_document"] else 0,
         })
-
     except Exception as e:
         scans_db[scan_id].update({
             "status": ScanStatus.FAILED,
@@ -269,6 +317,139 @@ def get_scan(scan_id: str):
     return ScanResponse(**scans_db[scan_id])
 
 
+@app.get("/scans/{scan_id}/recon", response_model=ReconResultResponse)
+def get_recon_results(scan_id: str):
+    """Return Phase 1 recon findings for review before deep scanning."""
+    if scan_id not in scans_db:
+        raise HTTPException(status_code=404, detail="Scan not found")
+    scan = scans_db[scan_id]
+    if scan["phase"] != "recon":
+        raise HTTPException(status_code=409, detail="Recon results are no longer the active phase")
+    return ReconResultResponse(
+        scan=ScanResponse(**scan),
+        findings=[finding.model_dump(mode="json") for finding in findings_db.get(scan_id, [])],
+        metadata=scan.get("recon_metadata", {}),
+    )
+
+
+@app.get("/scans/{scan_id}/keywords", response_model=KeywordResultResponse)
+def get_scan_keywords(scan_id: str):
+    """Return normalized keyword candidates from Phase 1 recon."""
+    if scan_id not in scans_db:
+        raise HTTPException(status_code=404, detail="Scan not found")
+    scan = scans_db[scan_id]
+    if scan["phase"] != "recon":
+        raise HTTPException(status_code=409, detail="Keyword review is no longer the active phase")
+    return KeywordResultResponse(scan=ScanResponse(**scan), keywords=scan.get("keywords", []))
+
+
+@app.post("/scans/{scan_id}/review", response_model=ReviewResponse)
+def submit_scan_review(scan_id: str, request: ReviewRequest):
+    """Validate and store the reviewed candidate list for the next phase."""
+    if scan_id not in scans_db:
+        raise HTTPException(status_code=404, detail="Scan not found")
+    scan = scans_db[scan_id]
+    if scan["status"] != ScanStatus.AWAITING_REVIEW:
+        raise HTTPException(status_code=409, detail=f"Scan status is {scan['status']}, not awaiting_review")
+    try:
+        uploaded = clean_wordlist(request.uploaded_wordlist, request.uploaded_filename)
+        merged = merge_wordlist(request.bundled_list, request.approved_keywords, uploaded)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not merged:
+        raise HTTPException(status_code=400, detail="Review must produce at least one candidate")
+    scan["review"] = {
+        "approved_keywords": request.approved_keywords,
+        "uploaded_wordlist": uploaded,
+        "bundled_list": request.bundled_list,
+        "delay": request.delay,
+        "merged_wordlist": merged,
+    }
+    return ReviewResponse(scan=ScanResponse(**scan), merged_candidates=merged, estimate=estimate_scan(len(merged), request.delay))
+
+
+def _run_deep_scan(scan_id: str, request: ScanRequest, deep_request: DeepScanRequest) -> None:
+    scan = scans_db[scan_id]
+    try:
+        scan["status"] = ScanStatus.RUNNING
+        scan["phase"] = "deep"
+        merged = scan["review"]["merged_wordlist"]
+        discovered = [finding.path for finding in findings_db.get(scan_id, []) if finding.path]
+        generated = build_deep_wordlist(merged, discovered)
+        scan["generated_wordlist"] = generated
+        scan["deep_scan"] = {"requested": 0, "total": len(generated), "stopped": False, "terminal_status": None}
+
+        def should_stop() -> bool:
+            return bool(scan.get("stop_requested"))
+
+        def update_progress(requested: int, total: int) -> None:
+            scan["deep_scan"].update({"requested": requested, "total": total})
+
+        raw_findings, telemetry = deep_scan(
+            request.target_url,
+            generated,
+            timeout=8.0,
+            delay=deep_request.delay,
+            verify_ssl=request.verify_ssl,
+            custom_headers=request.custom_headers or {},
+            concurrency=deep_request.concurrency,
+            max_requests=deep_request.max_requests,
+            stop_requested=should_stop,
+            progress=update_progress,
+        )
+        openapi_path = Path(request.openapi_file) if request.openapi_file else None
+        findings_db[scan_id] = correlate(raw_findings, openapi_path, scan.get("spec_document"))
+        scan["deep_scan"].update(telemetry)
+        scan["status"] = ScanStatus.STOPPED if telemetry["stopped"] else ScanStatus.COMPLETED
+        scan["completed_at"] = datetime.utcnow()
+        scan["total_findings"] = len(raw_findings)
+    except Exception as exc:
+        scan.update({"status": ScanStatus.FAILED, "completed_at": datetime.utcnow(), "error": str(exc)})
+
+
+@app.post("/scans/{scan_id}/deep", response_model=ScanResponse)
+def start_deep_scan(scan_id: str, request: DeepScanRequest, background_tasks: BackgroundTasks):
+    """Start Phase 2 enumeration from the saved review wordlist."""
+    if scan_id not in scans_db:
+        raise HTTPException(status_code=404, detail="Scan not found")
+    scan = scans_db[scan_id]
+    if scan["status"] != ScanStatus.AWAITING_REVIEW or not scan.get("review"):
+        raise HTTPException(status_code=409, detail="A saved keyword review is required before deep scanning")
+    scan["stop_requested"] = False
+    background_tasks.add_task(_run_deep_scan, scan_id, scan["request"], request)
+    return ScanResponse(**scan)
+
+
+@app.post("/scans/{scan_id}/stop", response_model=ScanResponse)
+def stop_deep_scan(scan_id: str):
+    """Request a running deep scan to stop at its next safe boundary."""
+    if scan_id not in scans_db:
+        raise HTTPException(status_code=404, detail="Scan not found")
+    scan = scans_db[scan_id]
+    if scan["phase"] != "deep" or scan["status"] != ScanStatus.RUNNING:
+        raise HTTPException(status_code=409, detail="No deep scan is running")
+    scan["stop_requested"] = True
+    return ScanResponse(**scan)
+
+
+@app.get("/scans/{scan_id}/progress", response_model=DeepScanProgressResponse)
+def get_deep_scan_progress(scan_id: str):
+    if scan_id not in scans_db:
+        raise HTTPException(status_code=404, detail="Scan not found")
+    scan = scans_db[scan_id]
+    return DeepScanProgressResponse(scan=ScanResponse(**scan), progress=scan.get("deep_scan", {}))
+
+
+@app.get("/scans/{scan_id}/wordlist", response_class=PlainTextResponse)
+def download_generated_wordlist(scan_id: str):
+    if scan_id not in scans_db:
+        raise HTTPException(status_code=404, detail="Scan not found")
+    wordlist = scans_db[scan_id].get("generated_wordlist", [])
+    if not wordlist:
+        raise HTTPException(status_code=409, detail="Deep scan wordlist is not available")
+    return PlainTextResponse("\n".join(wordlist), headers={"Content-Disposition": "attachment; filename=surfacelens-wordlist.txt"})
+
+
 @app.get("/scans/{scan_id}/results", response_model=ScanResultResponse)
 def get_scan_results(scan_id: str, category: Optional[str] = None):
     """
@@ -283,7 +464,8 @@ def get_scan_results(scan_id: str, category: Optional[str] = None):
     scan = scans_db[scan_id]
 
     if scan["status"] != ScanStatus.COMPLETED:
-        raise HTTPException(status_code=400, detail=f"Scan status is {scan['status']}, not completed")
+        status_value = scan["status"].value if isinstance(scan["status"], ScanStatus) else scan["status"]
+        raise HTTPException(status_code=400, detail=f"Scan status is {status_value}, not completed")
 
     findings = findings_db.get(scan_id, [])
 
@@ -331,6 +513,15 @@ def get_scan_results(scan_id: str, category: Optional[str] = None):
         findings=finding_responses,
         summary=summary,
     )
+
+
+@app.delete("/scans/{scan_id}", status_code=204)
+def delete_scan(scan_id: str):
+    """Delete one scan and all of its in-memory findings."""
+    if scan_id not in scans_db:
+        raise HTTPException(status_code=404, detail="Scan not found")
+    scans_db.pop(scan_id, None)
+    findings_db.pop(scan_id, None)
 
 
 @app.get("/scans")

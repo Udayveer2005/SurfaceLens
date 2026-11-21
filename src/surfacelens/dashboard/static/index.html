@@ -181,7 +181,60 @@
           </button>
         </div>
 
-        <!-- Results content (hidden until scan loaded) -->
+        <!-- Recon review state (shown after Phase 1) -->
+        <div id="reconReview" class="hidden glass-card rounded-2xl p-8 text-center border-cyan-500/20 bg-cyan-950/10">
+          <div class="w-14 h-14 mx-auto rounded-2xl bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center mb-4">
+            <svg class="w-7 h-7 text-cyan-300" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
+            </svg>
+          </div>
+          <p class="text-[11px] font-semibold uppercase tracking-widest text-cyan-300 mb-2">Phase 1 · Recon complete</p>
+          <h3 class="text-xl font-bold text-white mb-2">Ready for keyword review</h3>
+          <p class="text-sm text-slate-400 max-w-xl mx-auto mb-6">SurfaceLens has collected passive discovery evidence. No deep wordlist enumeration has run, so no shadow or risk totals are shown yet.</p>
+          <div class="grid grid-cols-2 md:grid-cols-4 gap-3 max-w-2xl mx-auto text-left">
+            <div class="rounded-xl bg-slate-900/70 border border-surface-border p-3"><div class="text-[11px] text-slate-500">Recon findings</div><div id="reconFindingCount" class="mt-1 text-lg font-mono text-white">--</div></div>
+            <div class="rounded-xl bg-slate-900/70 border border-surface-border p-3"><div class="text-[11px] text-slate-500">JS bundles</div><div id="reconScriptCount" class="mt-1 text-lg font-mono text-white">--</div></div>
+            <div class="rounded-xl bg-slate-900/70 border border-surface-border p-3"><div class="text-[11px] text-slate-500">Sitemap paths</div><div id="reconSitemapCount" class="mt-1 text-lg font-mono text-white">--</div></div>
+            <div class="rounded-xl bg-slate-900/70 border border-surface-border p-3"><div class="text-[11px] text-slate-500">Spec status</div><div id="reconSpecStatus" class="mt-1 text-sm font-semibold text-cyan-300">Not loaded</div></div>
+          </div>
+          <div id="keywordReviewPanel" class="mt-8 text-left border-t border-surface-border pt-6">
+            <div class="flex flex-col md:flex-row md:items-end justify-between gap-3 mb-3">
+              <div>
+                <h4 class="text-sm font-semibold text-white">Review candidate keywords</h4>
+                <p class="text-xs text-slate-500">Approve the terms that should seed the next scan phase.</p>
+              </div>
+              <input id="keywordSearch" oninput="filterKeywords()" placeholder="Filter keywords..." class="w-full md:w-52 bg-slate-900 border border-surface-border rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500">
+            </div>
+            <div id="keywordList" class="max-h-64 overflow-y-auto rounded-xl border border-surface-border bg-slate-950/50 divide-y divide-surface-border">
+              <p class="p-4 text-xs text-slate-500">Loading keywords...</p>
+            </div>
+            <div class="mt-4 grid grid-cols-1 lg:grid-cols-3 gap-4">
+              <div class="lg:col-span-2 rounded-xl border border-surface-border bg-slate-900/50 p-4">
+                <label class="block text-xs font-medium text-slate-300 mb-2">Add keyword or path</label>
+                <div class="flex gap-2"><input id="manualKeyword" placeholder="e.g. /api/billing" class="flex-1 bg-slate-950 border border-surface-border rounded-lg px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-indigo-500"><button onclick="addManualKeyword()" class="px-3 py-2 text-xs font-semibold rounded-lg bg-slate-700 hover:bg-slate-600 text-white">Add</button></div>
+                <label class="block text-xs font-medium text-slate-300 mt-4 mb-2">Upload wordlist (.txt)</label>
+                <input id="wordlistUpload" type="file" accept=".txt,text/plain" onchange="loadWordlistFile(event)" class="block w-full text-xs text-slate-400 file:mr-3 file:rounded-lg file:border-0 file:bg-indigo-600 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-white hover:file:bg-indigo-500">
+                <p id="wordlistStatus" class="mt-2 text-[11px] text-slate-500">Max 2 MB and 50,000 lines. Comments and duplicates are removed.</p>
+              </div>
+              <div class="rounded-xl border border-surface-border bg-slate-900/50 p-4">
+                <label class="block text-xs font-medium text-slate-300 mb-2">Bundled list</label>
+                <select id="bundledList" onchange="refreshReviewEstimate()" class="w-full bg-slate-950 border border-surface-border rounded-lg px-3 py-2 text-xs text-white"><option value="small">Small</option><option value="api">API comprehensive</option></select>
+                <div class="mt-4 space-y-2 text-xs"><div class="flex justify-between"><span class="text-slate-500">Candidates</span><strong id="reviewCandidateCount" class="font-mono text-white">--</strong></div><div class="flex justify-between"><span class="text-slate-500">Requests</span><strong id="reviewRequestCount" class="font-mono text-white">--</strong></div><div class="flex justify-between"><span class="text-slate-500">Estimated time</span><strong id="reviewTimeEstimate" class="font-mono text-cyan-300">--</strong></div></div>
+                <button onclick="submitKeywordReview()" class="w-full mt-5 px-3 py-2.5 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg shadow-indigo-600/20">Save review & prepare deep scan</button>
+                <button id="startDeepButton" onclick="startDeepScan()" disabled class="w-full mt-2 px-3 py-2.5 text-xs font-semibold rounded-lg bg-cyan-600/40 text-cyan-100 disabled:opacity-40 disabled:cursor-not-allowed">Run deep scan</button>
+                <button id="stopDeepButton" onclick="stopDeepScan()" class="hidden w-full mt-2 px-3 py-2.5 text-xs font-semibold rounded-lg bg-rose-600 hover:bg-rose-500 text-white">Stop deep scan</button>
+                <a id="downloadWordlistButton" href="#" class="hidden block text-center mt-3 text-[11px] text-indigo-300 hover:text-indigo-200">Download generated wordlist</a>
+                <p id="reviewSubmitStatus" class="mt-2 text-[11px] text-slate-500"></p>
+              </div>
+            </div>
+          </div>
+          <div id="deepProgressPanel" class="hidden mt-6 max-w-2xl mx-auto text-left rounded-xl border border-cyan-500/20 bg-slate-950/50 p-4">
+            <div class="flex items-center justify-between text-xs"><span class="text-slate-400">Deep scan progress</span><span id="deepProgressLabel" class="font-mono text-cyan-300">0 / 0</span></div>
+            <div class="mt-2 h-2 rounded-full bg-slate-800 overflow-hidden"><div id="deepProgressBar" class="h-full w-0 bg-cyan-400 transition-all"></div></div>
+          </div>
+        </div>
+
+        <!-- Results content (hidden until deep scan loaded) -->
         <div id="resultsContent" class="hidden space-y-5">
 
           <!-- KPI Row -->
@@ -424,12 +477,24 @@
         <span class="text-[11px] text-slate-500 mt-1 block">Any HTTP/HTTPS target. Use IP or hostname for internal targets.</span>
       </div>
 
-      <!-- OpenAPI -->
-      <div>
-        <label class="block text-xs font-medium text-slate-300 mb-1">OpenAPI Specification Path <span class="text-slate-500">(optional)</span></label>
-        <input type="text" id="scanOpenApi" value=""
+      <!-- Authorization scope -->
+      <div class="p-3 rounded-lg border border-amber-500/30 bg-amber-950/20">
+        <label class="flex items-start gap-2.5 text-xs text-slate-200 cursor-pointer">
+          <input type="checkbox" id="scanAuthorized" required class="mt-0.5 rounded border-slate-700 text-indigo-600 focus:ring-0">
+          <span><strong>I own this target or have written authorization to test it.</strong><br><span class="text-[11px] text-slate-400">SurfaceLens only scans targets you are authorized to assess.</span></span>
+        </label>
+        <label class="block text-xs font-medium text-slate-300 mt-3 mb-1">Authorization allowlist entry</label>
+        <input type="text" id="scanAllowlist" placeholder="https://example.com" required
           class="w-full bg-slate-900 border border-surface-border rounded-lg px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-indigo-500 transition">
-        <span class="text-[11px] text-slate-500 mt-1 block">Leave blank to run without spec correlation (findings still classified by path heuristics)</span>
+        <span class="text-[11px] text-slate-500 mt-1 block">Enter the exact approved URL prefix or hostname scope.</span>
+      </div>
+
+      <!-- OpenAPI specification -->
+      <div>
+        <label class="block text-xs font-medium text-slate-300 mb-1">OpenAPI / Swagger Specification <span class="text-slate-500">(optional)</span></label>
+        <input type="file" id="scanSpecFile" accept=".yaml,.yml,.json,application/json,text/yaml" class="block w-full text-xs text-slate-400 file:mr-3 file:rounded-lg file:border-0 file:bg-indigo-600 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-white">
+        <input type="url" id="scanSpecUrl" placeholder="Or enter an explicit https://... spec URL" class="mt-2 w-full bg-slate-900 border border-surface-border rounded-lg px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-indigo-500 transition">
+        <span id="specUploadStatus" class="text-[11px] text-slate-500 mt-1 block">YAML/JSON only, maximum 5 MB. External $ref values are never resolved.</span>
       </div>
 
       <!-- Collectors -->
@@ -540,6 +605,10 @@
   let scanStartTime = null;
   let sidebarOpen = true;
   let allScans = [];
+  let reviewKeywords = [];
+  let reviewUploadedText = '';
+  let reviewUploadedFilename = null;
+  let reviewDelay = 0.5;
 
   // --- Init ---
   document.addEventListener('DOMContentLoaded', () => {
@@ -572,7 +641,7 @@
       return;
     }
     list.innerHTML = scans.map(s => {
-      const statusColor = s.status === 'completed' ? 'text-emerald-400' : s.status === 'failed' ? 'text-rose-400' : 'text-amber-400';
+      const statusColor = s.status === 'completed' ? 'text-emerald-400' : s.status === 'failed' ? 'text-rose-400' : s.status === 'awaiting_review' ? 'text-cyan-400' : 'text-amber-400';
       const ts = new Date(s.created_at).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
       const targetShort = s.target_url.replace(/^https?:\/\//, '').substring(0, 22);
       const isActive = s.scan_id === currentScanId;
@@ -585,11 +654,28 @@
           </div>
           <div class="flex items-center justify-between mt-1">
             <span class="text-[10px] text-slate-600">${ts}</span>
-            ${s.total_findings ? `<span class="text-[10px] text-slate-400">${s.total_findings} findings</span>` : ''}
+            <div class="flex items-center gap-2">
+              ${s.total_findings ? `<span class="text-[10px] text-slate-400">${s.total_findings} findings</span>` : ''}
+              <button onclick="event.stopPropagation(); deleteScan('${s.scan_id}')" title="Delete scan" class="text-slate-600 hover:text-rose-400 text-[11px] px-1">✕</button>
+            </div>
           </div>
         </div>
       `;
     }).join('');
+  }
+
+  async function deleteScan(scanId) {
+    const scan = allScans.find(item => item.scan_id === scanId);
+    if (!scan || !confirm(`Delete the scan for ${scan.target_url}? This removes its history and findings.`)) return;
+    const response = await fetch(`/scans/${scanId}`, { method: 'DELETE' });
+    if (!response.ok) { alert('Could not delete scan.'); return; }
+    allScans = allScans.filter(item => item.scan_id !== scanId);
+    if (currentScanId === scanId) {
+      currentScanId = null;
+      allFindings = [];
+      showEmptyState();
+    }
+    renderSidebar(allScans);
   }
 
   async function loadScans() {
@@ -607,9 +693,12 @@
       // Auto-load the most recent completed scan if none selected
       if (!currentScanId) {
         const completed = allScans.find(s => s.status === 'completed');
+        const review = allScans.find(s => s.status === 'awaiting_review');
         const running  = allScans.find(s => s.status === 'running' || s.status === 'pending');
         if (completed) {
           await loadScanById(completed.scan_id, completed.target_url);
+        } else if (review) {
+          await loadScanById(review.scan_id, review.target_url);
         } else if (running) {
           pollScan(running.scan_id);
         } else {
@@ -630,6 +719,8 @@
       const scan = await resp.json();
       if (scan.status === 'completed') {
         await fetchScanResults(scanId);
+      } else if (scan.status === 'awaiting_review') {
+        await fetchReconResults(scanId);
       } else if (scan.status === 'running' || scan.status === 'pending') {
         pollScan(scanId);
       }
@@ -638,12 +729,25 @@
 
   function showEmptyState() {
     document.getElementById('emptyState').classList.add('visible');
+    document.getElementById('reconReview').classList.add('hidden');
     document.getElementById('resultsContent').classList.add('hidden');
     document.getElementById('exportControls').classList.add('hidden');
   }
 
+  function showReconReview(data) {
+    document.getElementById('emptyState').classList.remove('visible');
+    document.getElementById('reconReview').classList.remove('hidden');
+    document.getElementById('resultsContent').classList.add('hidden');
+    document.getElementById('exportControls').classList.add('hidden');
+    document.getElementById('reconFindingCount').textContent = (data.findings || []).length;
+    document.getElementById('reconScriptCount').textContent = (data.metadata.scripts || []).length;
+    document.getElementById('reconSitemapCount').textContent = (data.metadata.sitemap_paths || []).length;
+    document.getElementById('reconSpecStatus').textContent = data.scan.spec_loaded ? 'Detected' : 'No spec loaded';
+  }
+
   function showResultsContent() {
     document.getElementById('emptyState').classList.remove('visible');
+    document.getElementById('reconReview').classList.add('hidden');
     document.getElementById('resultsContent').classList.remove('hidden');
     document.getElementById('exportControls').classList.remove('hidden');
     document.getElementById('exportControls').classList.add('flex');
@@ -684,6 +788,142 @@
         plugins:{ legend:{display:false}, tooltip:{backgroundColor:'#111827',borderColor:'rgba(255,255,255,0.1)',borderWidth:1} }
       }
     });
+  }
+
+  async function fetchReconResults(scanId) {
+    const resp = await fetch(`/scans/${scanId}/recon`);
+    if (!resp.ok) return;
+    const data = await resp.json();
+    showReconReview(data);
+    await loadKeywordReview(scanId);
+    document.getElementById('scanProgressMsg').textContent = 'Recon complete — review candidates before running a deep scan.';
+    document.getElementById('footerScanInfo').textContent = 'Phase 1 recon complete — keyword review is next.';
+  }
+
+  async function loadKeywordReview(scanId) {
+    const resp = await fetch(`/scans/${scanId}/keywords`);
+    if (!resp.ok) return;
+    const data = await resp.json();
+    reviewKeywords = data.keywords || [];
+    renderKeywords();
+    refreshReviewEstimate();
+  }
+
+  function renderKeywords() {
+    const query = (document.getElementById('keywordSearch').value || '').toLowerCase().trim();
+    const visible = reviewKeywords.filter(item => !query || item.keyword.includes(query));
+    const list = document.getElementById('keywordList');
+    if (!visible.length) {
+      list.innerHTML = '<p class="p-4 text-xs text-slate-500">No keyword candidates match this filter.</p>';
+      return;
+    }
+    list.innerHTML = visible.map((item, index) => `<label class="flex items-center gap-3 p-3 hover:bg-slate-900 cursor-pointer"><input type="checkbox" data-keyword="${escapeHtml(item.keyword)}" ${item.approved ? 'checked' : ''} onchange="setKeywordApproval('${escapeHtml(item.keyword)}', this.checked)" class="rounded border-slate-700 text-indigo-600 focus:ring-0"><span class="font-mono text-xs text-slate-200 flex-1">${escapeHtml(item.keyword)}</span><span class="text-[10px] text-slate-500">${escapeHtml((item.sources || []).join(', '))}</span><span class="text-xs font-mono text-cyan-300">${item.count}</span></label>`).join('');
+  }
+
+  function filterKeywords() { renderKeywords(); }
+
+  function setKeywordApproval(keyword, approved) {
+    const item = reviewKeywords.find(candidate => candidate.keyword === keyword);
+    if (item) item.approved = approved;
+    refreshReviewEstimate();
+  }
+
+  function addManualKeyword() {
+    const input = document.getElementById('manualKeyword');
+    const keyword = input.value.trim().toLowerCase();
+    if (!keyword || reviewKeywords.some(item => item.keyword === keyword)) return;
+    reviewKeywords.push({ keyword, count: 1, sources: ['manual'], approved: true });
+    input.value = '';
+    renderKeywords();
+    refreshReviewEstimate();
+  }
+
+  function loadWordlistFile(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith('.txt')) { document.getElementById('wordlistStatus').textContent = 'Only .txt files are accepted.'; return; }
+    if (file.size > 2 * 1024 * 1024) { document.getElementById('wordlistStatus').textContent = 'File exceeds the 2 MB limit.'; return; }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = String(reader.result || '');
+      if (text.split(/\r?\n/).length > 50000) { document.getElementById('wordlistStatus').textContent = 'File exceeds the 50,000 line limit.'; return; }
+      reviewUploadedText = text;
+      reviewUploadedFilename = file.name;
+      document.getElementById('wordlistStatus').textContent = `${file.name} loaded — ${text.split(/\r?\n/).length} lines before cleaning.`;
+      refreshReviewEstimate();
+    };
+    reader.readAsText(file);
+  }
+
+  function cleanClientWordlist(text) {
+    return [...new Set(text.split(/\r?\n/).map(line => line.replace(/[\\x00-\\x1f\\x7f]/g, '').split('#')[0].trim().toLowerCase()).filter(Boolean))];
+  }
+
+  function refreshReviewEstimate() {
+    const bundled = document.getElementById('bundledList')?.value || 'small';
+    const bundledCount = bundled === 'api' ? 263 : 20;
+    const approved = reviewKeywords.filter(item => item.approved).map(item => item.keyword);
+    const uploaded = cleanClientWordlist(reviewUploadedText);
+    const candidates = new Set([...Array(bundledCount).keys()].map(String));
+    approved.concat(uploaded).forEach(item => candidates.add(item));
+    const count = candidates.size;
+    document.getElementById('reviewCandidateCount').textContent = count;
+    document.getElementById('reviewRequestCount').textContent = count;
+    document.getElementById('reviewTimeEstimate').textContent = `${(count * reviewDelay).toFixed(1)}s`;
+  }
+
+  async function submitKeywordReview() {
+    if (!currentScanId) return;
+    const status = document.getElementById('reviewSubmitStatus');
+    status.textContent = 'Saving review...';
+    const approved = reviewKeywords.filter(item => item.approved).map(item => item.keyword);
+    const response = await fetch(`/scans/${currentScanId}/review`, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ approved_keywords: approved, uploaded_wordlist: reviewUploadedText, uploaded_filename: reviewUploadedFilename, bundled_list: document.getElementById('bundledList').value, delay: reviewDelay }) });
+    const data = await response.json();
+    if (!response.ok) { status.textContent = data.detail || 'Review could not be saved.'; return; }
+    status.textContent = `Saved ${data.merged_candidates.length} candidates. Deep scan is ready to start.`;
+    document.getElementById('startDeepButton').disabled = false;
+  }
+
+  async function startDeepScan() {
+    if (!currentScanId) return;
+    const status = document.getElementById('reviewSubmitStatus');
+    const response = await fetch(`/scans/${currentScanId}/deep`, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ concurrency: 5, delay: reviewDelay, max_requests: 5000 }) });
+    const data = await response.json();
+    if (!response.ok) { status.textContent = data.detail || 'Deep scan could not start.'; return; }
+    document.getElementById('startDeepButton').classList.add('hidden');
+    document.getElementById('stopDeepButton').classList.remove('hidden');
+    document.getElementById('deepProgressPanel').classList.remove('hidden');
+    status.textContent = 'Deep scan running...';
+    pollDeepProgress();
+  }
+
+  async function stopDeepScan() {
+    if (!currentScanId) return;
+    await fetch(`/scans/${currentScanId}/stop`, { method: 'POST' });
+    document.getElementById('reviewSubmitStatus').textContent = 'Stop requested; finishing the current request.';
+  }
+
+  function pollDeepProgress() {
+    if (scanPollTimer) clearInterval(scanPollTimer);
+    scanPollTimer = setInterval(async () => {
+      const response = await fetch(`/scans/${currentScanId}/progress`);
+      if (!response.ok) return;
+      const data = await response.json();
+      const progress = data.progress || {};
+      const requested = progress.requested || 0;
+      const total = progress.total || 0;
+      const percent = total ? Math.min(100, requested / total * 100) : 0;
+      document.getElementById('deepProgressLabel').textContent = `${requested} / ${total}`;
+      document.getElementById('deepProgressBar').style.width = `${percent}%`;
+      if (['completed', 'stopped', 'failed'].includes(data.scan.status)) {
+        clearInterval(scanPollTimer);
+        document.getElementById('stopDeepButton').classList.add('hidden');
+        document.getElementById('downloadWordlistButton').href = `/scans/${currentScanId}/wordlist`;
+        document.getElementById('downloadWordlistButton').classList.remove('hidden');
+        document.getElementById('reviewSubmitStatus').textContent = `Deep scan ${data.scan.status}.`;
+        if (data.scan.status === 'completed') await fetchScanResults(currentScanId);
+      }
+    }, 1000);
   }
 
   async function fetchScanResults(scanId) {
@@ -967,12 +1207,23 @@
     return headers;
   }
 
+  async function readSpecUpload() {
+    const file = document.getElementById('scanSpecFile').files[0];
+    if (!file) return { content: null, filename: null };
+    if (!/\.(yaml|yml|json)$/i.test(file.name)) throw new Error('Spec must be a .yaml, .yml, or .json file.');
+    if (file.size > 5 * 1024 * 1024) throw new Error('Spec exceeds the 5 MB limit.');
+    return { content: await file.text(), filename: file.name };
+  }
+
   async function handleStartScan(e) {
     e.preventDefault();
-    closeScanModal();
 
     const target = document.getElementById('scanTargetUrl').value.trim();
-    const openapi = document.getElementById('scanOpenApi').value.trim();
+    const specUrl = document.getElementById('scanSpecUrl').value.trim() || null;
+    let specUpload;
+    try { specUpload = await readSpecUpload(); } catch (err) { document.getElementById('specUploadStatus').textContent = err.message; return; }
+    if (specUrl && specUpload.content) { document.getElementById('specUploadStatus').textContent = 'Choose either a file or a URL, not both.'; return; }
+    closeScanModal();
     const collectors = [];
     if (document.getElementById('colProbe').checked) collectors.push('http_probe');
     if (document.getElementById('colJs').checked) collectors.push('js_extractor');
@@ -981,6 +1232,8 @@
     const delay = parseInt(document.getElementById('requestDelay').value, 10) / 100;
     const verifySsl = document.getElementById('sslVerify').checked;
     const customHeaders = getCustomHeaders();
+    const authorized = document.getElementById('scanAuthorized').checked;
+    const authorizationAllowlist = [document.getElementById('scanAllowlist').value.trim()];
 
     try {
       const resp = await fetch('/scans', {
@@ -988,12 +1241,16 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           target_url: target,
-          openapi_file: openapi || null,
-          collectors,
+          spec_content: specUpload.content,
+          spec_filename: specUpload.filename,
+          spec_url: specUrl,
+          collectors: ['recon'],
           max_pages: maxPages,
           delay,
           verify_ssl: verifySsl,
           custom_headers: customHeaders,
+          authorized,
+          authorization_allowlist: authorizationAllowlist,
         })
       });
       const scan = await resp.json();
@@ -1013,12 +1270,11 @@
     if (scanPollTimer) clearInterval(scanPollTimer);
 
     const messages = [
-      'Checking robots.txt and sitemap.xml...',
-      'Running HTTP probe — wordlist enumeration...',
-      'Extracting paths from JavaScript bundles...',
-      'Playwright crawler capturing AJAX traffic...',
-      'Correlating findings across sources...',
-      'Classifying endpoints against OpenAPI spec...',
+      'Checking homepage, robots.txt, and sitemap.xml...',
+      'Extracting paths from JavaScript bundles and source maps...',
+      'Playwright crawler capturing client traffic...',
+      'Detecting OpenAPI and Swagger specifications...',
+      'Recon complete — preparing keyword review...',
     ];
     let msgIdx = 0;
     document.getElementById('scanProgressMsg').textContent = messages[0];

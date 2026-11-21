@@ -9,6 +9,7 @@ from typing import Set, Tuple
 
 import yaml
 
+from surfacelens.openapi.spec import canonical_path
 from surfacelens.utils.paths import normalize_path
 
 
@@ -38,15 +39,11 @@ def parse_openapi(file_path: str | Path) -> Set[Tuple[str, str]]:
         return set()
 
     documented = set()
-
-    for path, methods in spec['paths'].items():
+    for path, methods in spec["paths"].items():
         normalized = normalize_path(path)
-
-        for method, operation in methods.items():
-            # Only count actual HTTP methods, skip $ref, parameters, etc.
-            if method.upper() in ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS']:
+        for method in methods:
+            if method.upper() in ["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"]:
                 documented.add((method.upper(), normalized))
-
     return documented
 
 
