@@ -515,6 +515,15 @@ def get_scan_results(scan_id: str, category: Optional[str] = None):
     )
 
 
+@app.delete("/scans/{scan_id}", status_code=204)
+def delete_scan(scan_id: str):
+    """Delete one scan and all of its in-memory findings."""
+    if scan_id not in scans_db:
+        raise HTTPException(status_code=404, detail="Scan not found")
+    scans_db.pop(scan_id, None)
+    findings_db.pop(scan_id, None)
+
+
 @app.get("/scans")
 def list_scans(limit: int = 10):
     """List recent scans."""
