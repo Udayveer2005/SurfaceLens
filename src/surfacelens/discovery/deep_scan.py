@@ -66,7 +66,8 @@ def deep_scan(
         headers=custom_headers or {},
     ) as client:
         baselines: dict[str, set[int]] = {}
-        for path in candidates:
+        total_candidates = len(candidates)
+        for idx, path in enumerate(candidates, 1):
             if stop_requested and stop_requested():
                 stopped = True
                 break
@@ -124,7 +125,10 @@ def deep_scan(
             if delay > 0:
                 time.sleep(delay)
             if progress:
-                progress(request_count, len(candidates))
+                progress(idx, total_candidates)
+
+        if progress and not stopped:
+            progress(total_candidates, total_candidates)
 
     return findings, {
         "requested": request_count,
