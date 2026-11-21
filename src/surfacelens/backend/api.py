@@ -19,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from surfacelens.correlation import correlate, CorrelatedFinding, EndpointCategory
+from surfacelens.discovery.keywords import extract_keywords
 from surfacelens.discovery.recon import recon
 from surfacelens.models import Finding
 
@@ -122,6 +123,17 @@ class ReconResultResponse(BaseModel):
     metadata: dict
 
 
+class KeywordResponse(BaseModel):
+    keyword: str
+    count: int
+    sources: List[str]
+
+
+class KeywordResultResponse(BaseModel):
+    scan: ScanResponse
+    keywords: List[KeywordResponse]
+
+
 # In-memory storage (replace with DB in production)
 scans_db = {}
 findings_db = {}
@@ -191,6 +203,7 @@ def create_scan(request: ScanRequest, background_tasks: BackgroundTasks):
         "error": None,
         "spec_loaded": bool(request.openapi_file),
         "recon_metadata": {},
+        "keywords": [],
         "request": request,
     }
 
@@ -214,6 +227,7 @@ def run_scan(scan_id: str, request: ScanRequest):
             max_pages=request.max_pages,
         )
         findings_db[scan_id] = findings
+        scans_db[scan_id]["keywords"] = extract_keywords(findings, metadata)
         scans_db[scan_id].update({
             "status": ScanStatus.AWAITING_REVIEW,
             "phase": "recon",
@@ -252,6 +266,17 @@ def get_recon_results(scan_id: str):
         findings=[finding.model_dump(mode="json") for finding in findings_db.get(scan_id, [])],
         metadata=scan.get("recon_metadata", {}),
     )
+
+
+@app.get("/scans/{scan_id}/keywords", response_model=KeywordResultResponse)
+def get_scan_keywords(scan_id: str):
+    """Return normalized keyword candidates from Phase 1 recon."""
+    if scan_id not in scans_db:
+        raise HTTPException(status_code=404, detail="Scan not found")
+    scan = scans_db[scan_id]
+    if scan["phase"] != "recon":
+        raise HTTPException(status_code=409, detail="Keyword review is no longer the active phase")
+    return KeywordResultResponse(scan=ScanResponse(**scan), keywords=scan.get("keywords", []))
 
 
 @app.get("/scans/{scan_id}/results", response_model=ScanResultResponse)

@@ -1,5 +1,6 @@
 """Passive-first reconnaissance for the first SurfaceLens scan phase."""
 
+import json
 import re
 from urllib.parse import urljoin, urlsplit
 
@@ -45,7 +46,17 @@ def recon(
     """Run passive-ish recon without bundled-wordlist enumeration."""
     host = urlsplit(base_url).netloc
     findings: list[Finding] = []
-    metadata = {"scripts": [], "sourcemaps": [], "sitemap_paths": [], "spec_candidates": [], "errors": []}
+    metadata = {
+        "scripts": [],
+        "sourcemaps": [],
+        "sitemap_paths": [],
+        "spec_candidates": [],
+        "json_keys": [],
+        "js_paths": [],
+        "page_title": None,
+        "link_text": [],
+        "errors": [],
+    }
     headers = custom_headers or {}
 
     with httpx.Client(
@@ -67,6 +78,8 @@ def recon(
                     {"content_type": homepage.headers.get("content-type", ""), "title": _page_title(homepage.text)},
                 ))
             html = homepage.text
+            metadata["page_title"] = _page_title(html)
+            metadata["link_text"] = _link_texts(html)
         except httpx.HTTPError:
             # A target that cannot serve its homepage must not look like an
             # empty, successfully-reconnoitered surface.
@@ -81,7 +94,9 @@ def recon(
             try:
                 script = client.get(script_url)
                 if script.status_code == 200:
-                    findings.extend(extract(script.text, host=host, asset=host, js_url=script_url))
+                    script_findings = extract(script.text, host=host, asset=host, js_url=script_url)
+                    findings.extend(script_findings)
+                    metadata.setdefault("js_paths", []).extend(f.path for f in script_findings if f.path)
                     findings.append(_finding(
                         host, parsed.path, script.status_code, Source.JAVASCRIPT,
                         f"Recon JavaScript bundle -> {script.status_code}",
@@ -106,6 +121,7 @@ def recon(
                 response = client.get(metadata_path)
                 if response.status_code == 404:
                     continue
+                _record_json_keys(metadata, response)
                 findings.append(_finding(
                     host, metadata_path, response.status_code, Source.HTTP,
                     f"Recon metadata GET {metadata_path} -> {response.status_code}",
@@ -151,3 +167,32 @@ def recon(
 def _page_title(html: str) -> str | None:
     match = re.search(r"<title[^>]*>\s*(.*?)\s*</title>", html, re.IGNORECASE | re.DOTALL)
     return re.sub(r"\s+", " ", match.group(1)).strip() if match else None
+
+
+def _link_texts(html: str) -> list[str]:
+    """Return visible text from homepage links for keyword extraction."""
+    return [re.sub(r"\s+", " ", text).strip() for text in re.findall(
+        r"<a\b[^>]*>(.*?)</a>", html, re.IGNORECASE | re.DOTALL
+    ) if re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", text)).strip()]
+
+
+def _json_keys(value: object) -> list[str]:
+    """Collect object keys recursively from a decoded JSON value."""
+    keys: list[str] = []
+    if isinstance(value, dict):
+        for key, child in value.items():
+            keys.append(str(key))
+            keys.extend(_json_keys(child))
+    elif isinstance(value, list):
+        for child in value:
+            keys.extend(_json_keys(child))
+    return keys
+
+
+def _record_json_keys(metadata: dict, response: httpx.Response) -> None:
+    if "json" not in response.headers.get("content-type", "").lower():
+        return
+    try:
+        metadata["json_keys"].extend(_json_keys(response.json()))
+    except (ValueError, TypeError):
+        return
