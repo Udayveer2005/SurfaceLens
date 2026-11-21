@@ -280,8 +280,9 @@ def create_scan(request: ScanRequest, background_tasks: BackgroundTasks):
 
 def run_scan(scan_id: str, request: ScanRequest):
     """Run only Phase 1 recon and pause for keyword review."""
+    scan = scans_db[scan_id]
     try:
-        scans_db[scan_id]["status"] = ScanStatus.RUNNING
+        scan["status"] = ScanStatus.RUNNING
         findings, metadata = recon(
             request.target_url,
             timeout=8.0,
@@ -290,18 +291,18 @@ def run_scan(scan_id: str, request: ScanRequest):
             max_pages=request.max_pages,
         )
         findings_db[scan_id] = findings
-        scans_db[scan_id]["keywords"] = extract_keywords(findings, metadata)
-        scans_db[scan_id].update({
+        scan["keywords"] = extract_keywords(findings, metadata)
+        scan.update({
             "status": ScanStatus.AWAITING_REVIEW,
             "phase": "recon",
             "completed_at": datetime.utcnow(),
             "total_findings": len(findings),
             "recon_metadata": metadata,
-            "spec_loaded": bool(scan["spec_document"] or metadata.get("spec_detected")),
-        "spec_endpoints": len(documented_endpoints(scan["spec_document"])) if scan["spec_document"] else 0,
+            "spec_loaded": bool(scan.get("spec_document") or metadata.get("spec_detected")),
+            "spec_endpoints": len(documented_endpoints(scan["spec_document"])) if scan.get("spec_document") else 0,
         })
     except Exception as e:
-        scans_db[scan_id].update({
+        scan.update({
             "status": ScanStatus.FAILED,
             "completed_at": datetime.utcnow(),
             "error": str(e),
@@ -398,11 +399,13 @@ def _run_deep_scan(scan_id: str, request: ScanRequest, deep_request: DeepScanReq
             progress=update_progress,
         )
         openapi_path = Path(request.openapi_file) if request.openapi_file else None
-        findings_db[scan_id] = correlate(raw_findings, openapi_path, scan.get("spec_document"))
+        recon_findings = findings_db.get(scan_id, [])
+        all_findings = recon_findings + raw_findings
+        findings_db[scan_id] = correlate(all_findings, openapi_path, scan.get("spec_document"))
         scan["deep_scan"].update(telemetry)
         scan["status"] = ScanStatus.STOPPED if telemetry["stopped"] else ScanStatus.COMPLETED
         scan["completed_at"] = datetime.utcnow()
-        scan["total_findings"] = len(raw_findings)
+        scan["total_findings"] = len(findings_db[scan_id])
     except Exception as exc:
         scan.update({"status": ScanStatus.FAILED, "completed_at": datetime.utcnow(), "error": str(exc)})
 
@@ -463,7 +466,7 @@ def get_scan_results(scan_id: str, category: Optional[str] = None):
 
     scan = scans_db[scan_id]
 
-    if scan["status"] != ScanStatus.COMPLETED:
+    if scan["status"] not in (ScanStatus.COMPLETED, ScanStatus.STOPPED):
         status_value = scan["status"].value if isinstance(scan["status"], ScanStatus) else scan["status"]
         raise HTTPException(status_code=400, detail=f"Scan status is {status_value}, not completed")
 

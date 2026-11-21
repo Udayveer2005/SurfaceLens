@@ -48,7 +48,7 @@ def correlate(
 
     # Correlate each group
     correlated = []
-    has_openapi = openapi_file is not None
+    has_openapi = openapi_file is not None or openapi_document is not None
     for (method, path), group_findings in grouped.items():
         correlated_finding = _correlate_group(
             method, path, group_findings, documented_endpoints, has_openapi
@@ -107,13 +107,18 @@ def _correlate_group(
     # Determine if documented
     is_documented = (method, path) in documented if has_openapi else None
 
+    # Check if path itself is documented for any method
+    path_documented = any(p == path for _, p in documented) if has_openapi else False
+
     # Extract common metadata
     host = findings[0].host
     asset = findings[0].asset
     version = findings[0].version
 
     # Classify the endpoint
-    category = _classify_endpoint(method, path, is_documented, version, primary_status, has_openapi)
+    category = _classify_endpoint(
+        method, path, is_documented, version, primary_status, has_openapi, path_documented=path_documented
+    )
 
     # Calculate confidence (more sources = higher confidence)
     confidence = min(1.0, 0.5 + (source_count * 0.25))
@@ -142,6 +147,7 @@ def _classify_endpoint(
     version: str | None,
     status: int | None,
     has_openapi: bool,
+    path_documented: bool = False,
 ) -> EndpointCategory:
     """
     Classify an endpoint based on its characteristics.
@@ -149,10 +155,11 @@ def _classify_endpoint(
     Classification logic:
     1. No OpenAPI spec provided (is_documented=None) = UNKNOWN
     2. Documented + observed = ALIGNED
-    3. Undocumented + versioned (v1, v2) = LEGACY
-    4. Undocumented + internal/admin path = SHADOW
-    5. Undocumented + API path = SHADOW
-    6. Undocumented + other = UNKNOWN (could be static content, health check, etc.)
+    3. Path in spec but method undocumented = DRIFT
+    4. Undocumented + versioned (v1, v2) = LEGACY
+    5. Undocumented + internal/admin path = SHADOW
+    6. Undocumented + API path = SHADOW
+    7. Undocumented + other = UNKNOWN (could be static content, health check, etc.)
     """
     # If no OpenAPI spec was provided, we can't determine if it's documented
     if not has_openapi or is_documented is None:
@@ -161,6 +168,10 @@ def _classify_endpoint(
     if is_documented:
         # Endpoint is in the OpenAPI spec
         return EndpointCategory.ALIGNED
+
+    # Path is in spec, but this method is undocumented
+    if path_documented:
+        return EndpointCategory.DRIFT
 
     # Undocumented endpoint - determine type
     if version:
