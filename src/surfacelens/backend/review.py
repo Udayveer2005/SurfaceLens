@@ -79,6 +79,42 @@ def merge_wordlist(
     return merged
 
 
+def build_deep_wordlist(merged: list[str], discovered_paths: list[str]) -> list[str]:
+    """Expand reviewed candidates with path, version, parent, and suffix variants."""
+    suffixes = ("me", "all", "count", "export", "admin", "debug", "internal")
+    seeds = list(merged) + list(discovered_paths)
+    expanded: list[str] = []
+    for seed in seeds:
+        value = re.sub(r"[\x00-\x1f\x7f]", "", seed).strip().lower()
+        if not value:
+            continue
+        path = value if value.startswith("/") else f"/{value}"
+        parts = [part for part in path.split("/") if part]
+        if not parts:
+            continue
+        base = "/" + "/".join(parts)
+        variants = {
+            base,
+            "/api/" + "/".join(parts),
+            "/api/v1/" + "/".join(parts),
+            "/api/v2/" + "/".join(parts),
+        }
+        for index in range(1, len(parts)):
+            variants.add("/" + "/".join(parts[:index]))
+        for suffix in suffixes:
+            variants.add(base.rstrip("/") + "/" + suffix)
+            if len(parts) >= 2 and parts[0] == "api" and parts[1].startswith("v"):
+                variants.add(base.rstrip("/") + "/" + suffix)
+        expanded.extend(variants)
+    result: list[str] = []
+    seen: set[str] = set()
+    for candidate in expanded:
+        if candidate not in seen:
+            seen.add(candidate)
+            result.append(candidate)
+    return result
+
+
 def estimate_scan(candidate_count: int, delay: float) -> dict:
     """Estimate one request per merged candidate for the review preview."""
     seconds = max(0.0, candidate_count * delay)

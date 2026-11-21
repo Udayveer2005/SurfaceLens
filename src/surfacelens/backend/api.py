@@ -14,12 +14,13 @@ from uuid import uuid4
 
 import httpx
 from fastapi import FastAPI, HTTPException, BackgroundTasks
-from fastapi.responses import JSONResponse, FileResponse
+from fastapi.responses import JSONResponse, FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from surfacelens.correlation import correlate, CorrelatedFinding, EndpointCategory
-from surfacelens.backend.review import clean_wordlist, estimate_scan, merge_wordlist
+from surfacelens.backend.review import build_deep_wordlist, clean_wordlist, estimate_scan, merge_wordlist
+from surfacelens.discovery.deep_scan import deep_scan
 from surfacelens.discovery.keywords import extract_keywords
 from surfacelens.discovery.recon import recon
 from surfacelens.models import Finding
@@ -79,6 +80,7 @@ class ScanStatus(str, Enum):
     RUNNING = "running"
     AWAITING_REVIEW = "awaiting_review"
     COMPLETED = "completed"
+    STOPPED = "stopped"
     FAILED = "failed"
 
 
@@ -147,6 +149,17 @@ class ReviewResponse(BaseModel):
     scan: ScanResponse
     merged_candidates: List[str]
     estimate: dict
+
+
+class DeepScanRequest(BaseModel):
+    concurrency: int = Field(5, ge=1, le=20)
+    delay: float = Field(0.5, ge=0.0)
+    max_requests: int = Field(5000, ge=1, le=100000)
+
+
+class DeepScanProgressResponse(BaseModel):
+    scan: ScanResponse
+    progress: dict
 
 
 # In-memory storage (replace with DB in production)
@@ -220,6 +233,9 @@ def create_scan(request: ScanRequest, background_tasks: BackgroundTasks):
         "recon_metadata": {},
         "keywords": [],
         "review": None,
+        "deep_scan": {"requested": 0, "total": 0, "stopped": False, "terminal_status": None},
+        "stop_requested": False,
+        "generated_wordlist": [],
         "request": request,
     }
 
@@ -318,6 +334,88 @@ def submit_scan_review(scan_id: str, request: ReviewRequest):
         "merged_wordlist": merged,
     }
     return ReviewResponse(scan=ScanResponse(**scan), merged_candidates=merged, estimate=estimate_scan(len(merged), request.delay))
+
+
+def _run_deep_scan(scan_id: str, request: ScanRequest, deep_request: DeepScanRequest) -> None:
+    scan = scans_db[scan_id]
+    try:
+        scan["status"] = ScanStatus.RUNNING
+        scan["phase"] = "deep"
+        merged = scan["review"]["merged_wordlist"]
+        discovered = [finding.path for finding in findings_db.get(scan_id, []) if finding.path]
+        generated = build_deep_wordlist(merged, discovered)
+        scan["generated_wordlist"] = generated
+        scan["deep_scan"] = {"requested": 0, "total": len(generated), "stopped": False, "terminal_status": None}
+
+        def should_stop() -> bool:
+            return bool(scan.get("stop_requested"))
+
+        def update_progress(requested: int, total: int) -> None:
+            scan["deep_scan"].update({"requested": requested, "total": total})
+
+        raw_findings, telemetry = deep_scan(
+            request.target_url,
+            generated,
+            timeout=8.0,
+            delay=deep_request.delay,
+            verify_ssl=request.verify_ssl,
+            custom_headers=request.custom_headers or {},
+            concurrency=deep_request.concurrency,
+            max_requests=deep_request.max_requests,
+            stop_requested=should_stop,
+            progress=update_progress,
+        )
+        openapi_path = Path(request.openapi_file) if request.openapi_file else None
+        findings_db[scan_id] = correlate(raw_findings, openapi_path)
+        scan["deep_scan"].update(telemetry)
+        scan["status"] = ScanStatus.STOPPED if telemetry["stopped"] else ScanStatus.COMPLETED
+        scan["completed_at"] = datetime.utcnow()
+        scan["total_findings"] = len(raw_findings)
+    except Exception as exc:
+        scan.update({"status": ScanStatus.FAILED, "completed_at": datetime.utcnow(), "error": str(exc)})
+
+
+@app.post("/scans/{scan_id}/deep", response_model=ScanResponse)
+def start_deep_scan(scan_id: str, request: DeepScanRequest, background_tasks: BackgroundTasks):
+    """Start Phase 2 enumeration from the saved review wordlist."""
+    if scan_id not in scans_db:
+        raise HTTPException(status_code=404, detail="Scan not found")
+    scan = scans_db[scan_id]
+    if scan["status"] != ScanStatus.AWAITING_REVIEW or not scan.get("review"):
+        raise HTTPException(status_code=409, detail="A saved keyword review is required before deep scanning")
+    scan["stop_requested"] = False
+    background_tasks.add_task(_run_deep_scan, scan_id, scan["request"], request)
+    return ScanResponse(**scan)
+
+
+@app.post("/scans/{scan_id}/stop", response_model=ScanResponse)
+def stop_deep_scan(scan_id: str):
+    """Request a running deep scan to stop at its next safe boundary."""
+    if scan_id not in scans_db:
+        raise HTTPException(status_code=404, detail="Scan not found")
+    scan = scans_db[scan_id]
+    if scan["phase"] != "deep" or scan["status"] != ScanStatus.RUNNING:
+        raise HTTPException(status_code=409, detail="No deep scan is running")
+    scan["stop_requested"] = True
+    return ScanResponse(**scan)
+
+
+@app.get("/scans/{scan_id}/progress", response_model=DeepScanProgressResponse)
+def get_deep_scan_progress(scan_id: str):
+    if scan_id not in scans_db:
+        raise HTTPException(status_code=404, detail="Scan not found")
+    scan = scans_db[scan_id]
+    return DeepScanProgressResponse(scan=ScanResponse(**scan), progress=scan.get("deep_scan", {}))
+
+
+@app.get("/scans/{scan_id}/wordlist", response_class=PlainTextResponse)
+def download_generated_wordlist(scan_id: str):
+    if scan_id not in scans_db:
+        raise HTTPException(status_code=404, detail="Scan not found")
+    wordlist = scans_db[scan_id].get("generated_wordlist", [])
+    if not wordlist:
+        raise HTTPException(status_code=409, detail="Deep scan wordlist is not available")
+    return PlainTextResponse("\n".join(wordlist), headers={"Content-Disposition": "attachment; filename=surfacelens-wordlist.txt"})
 
 
 @app.get("/scans/{scan_id}/results", response_model=ScanResultResponse)

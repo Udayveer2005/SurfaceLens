@@ -221,9 +221,16 @@
                 <select id="bundledList" onchange="refreshReviewEstimate()" class="w-full bg-slate-950 border border-surface-border rounded-lg px-3 py-2 text-xs text-white"><option value="small">Small</option><option value="api">API comprehensive</option></select>
                 <div class="mt-4 space-y-2 text-xs"><div class="flex justify-between"><span class="text-slate-500">Candidates</span><strong id="reviewCandidateCount" class="font-mono text-white">--</strong></div><div class="flex justify-between"><span class="text-slate-500">Requests</span><strong id="reviewRequestCount" class="font-mono text-white">--</strong></div><div class="flex justify-between"><span class="text-slate-500">Estimated time</span><strong id="reviewTimeEstimate" class="font-mono text-cyan-300">--</strong></div></div>
                 <button onclick="submitKeywordReview()" class="w-full mt-5 px-3 py-2.5 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg shadow-indigo-600/20">Save review & prepare deep scan</button>
+                <button id="startDeepButton" onclick="startDeepScan()" disabled class="w-full mt-2 px-3 py-2.5 text-xs font-semibold rounded-lg bg-cyan-600/40 text-cyan-100 disabled:opacity-40 disabled:cursor-not-allowed">Run deep scan</button>
+                <button id="stopDeepButton" onclick="stopDeepScan()" class="hidden w-full mt-2 px-3 py-2.5 text-xs font-semibold rounded-lg bg-rose-600 hover:bg-rose-500 text-white">Stop deep scan</button>
+                <a id="downloadWordlistButton" href="#" class="hidden block text-center mt-3 text-[11px] text-indigo-300 hover:text-indigo-200">Download generated wordlist</a>
                 <p id="reviewSubmitStatus" class="mt-2 text-[11px] text-slate-500"></p>
               </div>
             </div>
+          </div>
+          <div id="deepProgressPanel" class="hidden mt-6 max-w-2xl mx-auto text-left rounded-xl border border-cyan-500/20 bg-slate-950/50 p-4">
+            <div class="flex items-center justify-between text-xs"><span class="text-slate-400">Deep scan progress</span><span id="deepProgressLabel" class="font-mono text-cyan-300">0 / 0</span></div>
+            <div class="mt-2 h-2 rounded-full bg-slate-800 overflow-hidden"><div id="deepProgressBar" class="h-full w-0 bg-cyan-400 transition-all"></div></div>
           </div>
         </div>
 
@@ -856,7 +863,50 @@
     const response = await fetch(`/scans/${currentScanId}/review`, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ approved_keywords: approved, uploaded_wordlist: reviewUploadedText, uploaded_filename: reviewUploadedFilename, bundled_list: document.getElementById('bundledList').value, delay: reviewDelay }) });
     const data = await response.json();
     if (!response.ok) { status.textContent = data.detail || 'Review could not be saved.'; return; }
-    status.textContent = `Saved ${data.merged_candidates.length} candidates. Deep scan is the next phase.`;
+    status.textContent = `Saved ${data.merged_candidates.length} candidates. Deep scan is ready to start.`;
+    document.getElementById('startDeepButton').disabled = false;
+  }
+
+  async function startDeepScan() {
+    if (!currentScanId) return;
+    const status = document.getElementById('reviewSubmitStatus');
+    const response = await fetch(`/scans/${currentScanId}/deep`, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ concurrency: 5, delay: reviewDelay, max_requests: 5000 }) });
+    const data = await response.json();
+    if (!response.ok) { status.textContent = data.detail || 'Deep scan could not start.'; return; }
+    document.getElementById('startDeepButton').classList.add('hidden');
+    document.getElementById('stopDeepButton').classList.remove('hidden');
+    document.getElementById('deepProgressPanel').classList.remove('hidden');
+    status.textContent = 'Deep scan running...';
+    pollDeepProgress();
+  }
+
+  async function stopDeepScan() {
+    if (!currentScanId) return;
+    await fetch(`/scans/${currentScanId}/stop`, { method: 'POST' });
+    document.getElementById('reviewSubmitStatus').textContent = 'Stop requested; finishing the current request.';
+  }
+
+  function pollDeepProgress() {
+    if (scanPollTimer) clearInterval(scanPollTimer);
+    scanPollTimer = setInterval(async () => {
+      const response = await fetch(`/scans/${currentScanId}/progress`);
+      if (!response.ok) return;
+      const data = await response.json();
+      const progress = data.progress || {};
+      const requested = progress.requested || 0;
+      const total = progress.total || 0;
+      const percent = total ? Math.min(100, requested / total * 100) : 0;
+      document.getElementById('deepProgressLabel').textContent = `${requested} / ${total}`;
+      document.getElementById('deepProgressBar').style.width = `${percent}%`;
+      if (['completed', 'stopped', 'failed'].includes(data.scan.status)) {
+        clearInterval(scanPollTimer);
+        document.getElementById('stopDeepButton').classList.add('hidden');
+        document.getElementById('downloadWordlistButton').href = `/scans/${currentScanId}/wordlist`;
+        document.getElementById('downloadWordlistButton').classList.remove('hidden');
+        document.getElementById('reviewSubmitStatus').textContent = `Deep scan ${data.scan.status}.`;
+        if (data.scan.status === 'completed') await fetchScanResults(currentScanId);
+      }
+    }, 1000);
   }
 
   async function fetchScanResults(scanId) {

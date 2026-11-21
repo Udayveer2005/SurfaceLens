@@ -5,6 +5,7 @@ import pytest
 from surfacelens.backend.review import (
     MAX_WORDLIST_BYTES,
     MAX_WORDLIST_LINES,
+    build_deep_wordlist,
     clean_wordlist,
     estimate_scan,
     merge_wordlist,
@@ -36,6 +37,15 @@ def test_merge_wordlist_is_stable_and_deduplicated():
     assert merged[:2] == ["/health", "/healthz"]
     assert merged.count("/api/users") == 1
     assert merged[-1] == "/api/upload"
+
+
+def test_build_deep_wordlist_adds_mutations():
+    wordlist = build_deep_wordlist(["/users"], ["/api/v2/orders"])
+    assert "/users" in wordlist
+    assert "/api/users" in wordlist
+    assert "/api/v1/users" in wordlist
+    assert "/api/v2/orders/export" in wordlist
+    assert "/api/v2" in wordlist
 
 
 def test_estimate_scan_uses_delay():
