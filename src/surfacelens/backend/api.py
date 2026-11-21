@@ -19,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from surfacelens.correlation import correlate, CorrelatedFinding, EndpointCategory
+from surfacelens.backend.review import clean_wordlist, estimate_scan, merge_wordlist
 from surfacelens.discovery.keywords import extract_keywords
 from surfacelens.discovery.recon import recon
 from surfacelens.models import Finding
@@ -134,6 +135,20 @@ class KeywordResultResponse(BaseModel):
     keywords: List[KeywordResponse]
 
 
+class ReviewRequest(BaseModel):
+    approved_keywords: List[str] = Field(default_factory=list)
+    uploaded_wordlist: str = ""
+    uploaded_filename: Optional[str] = None
+    bundled_list: str = "small"
+    delay: float = Field(0.5, ge=0.0)
+
+
+class ReviewResponse(BaseModel):
+    scan: ScanResponse
+    merged_candidates: List[str]
+    estimate: dict
+
+
 # In-memory storage (replace with DB in production)
 scans_db = {}
 findings_db = {}
@@ -204,6 +219,7 @@ def create_scan(request: ScanRequest, background_tasks: BackgroundTasks):
         "spec_loaded": bool(request.openapi_file),
         "recon_metadata": {},
         "keywords": [],
+        "review": None,
         "request": request,
     }
 
@@ -279,6 +295,31 @@ def get_scan_keywords(scan_id: str):
     return KeywordResultResponse(scan=ScanResponse(**scan), keywords=scan.get("keywords", []))
 
 
+@app.post("/scans/{scan_id}/review", response_model=ReviewResponse)
+def submit_scan_review(scan_id: str, request: ReviewRequest):
+    """Validate and store the reviewed candidate list for the next phase."""
+    if scan_id not in scans_db:
+        raise HTTPException(status_code=404, detail="Scan not found")
+    scan = scans_db[scan_id]
+    if scan["status"] != ScanStatus.AWAITING_REVIEW:
+        raise HTTPException(status_code=409, detail=f"Scan status is {scan['status']}, not awaiting_review")
+    try:
+        uploaded = clean_wordlist(request.uploaded_wordlist, request.uploaded_filename)
+        merged = merge_wordlist(request.bundled_list, request.approved_keywords, uploaded)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not merged:
+        raise HTTPException(status_code=400, detail="Review must produce at least one candidate")
+    scan["review"] = {
+        "approved_keywords": request.approved_keywords,
+        "uploaded_wordlist": uploaded,
+        "bundled_list": request.bundled_list,
+        "delay": request.delay,
+        "merged_wordlist": merged,
+    }
+    return ReviewResponse(scan=ScanResponse(**scan), merged_candidates=merged, estimate=estimate_scan(len(merged), request.delay))
+
+
 @app.get("/scans/{scan_id}/results", response_model=ScanResultResponse)
 def get_scan_results(scan_id: str, category: Optional[str] = None):
     """
@@ -293,7 +334,8 @@ def get_scan_results(scan_id: str, category: Optional[str] = None):
     scan = scans_db[scan_id]
 
     if scan["status"] != ScanStatus.COMPLETED:
-        raise HTTPException(status_code=400, detail=f"Scan status is {scan['status']}, not completed")
+        status_value = scan["status"].value if isinstance(scan["status"], ScanStatus) else scan["status"]
+        raise HTTPException(status_code=400, detail=f"Scan status is {status_value}, not completed")
 
     findings = findings_db.get(scan_id, [])
 

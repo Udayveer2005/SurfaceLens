@@ -197,7 +197,34 @@
             <div class="rounded-xl bg-slate-900/70 border border-surface-border p-3"><div class="text-[11px] text-slate-500">Sitemap paths</div><div id="reconSitemapCount" class="mt-1 text-lg font-mono text-white">--</div></div>
             <div class="rounded-xl bg-slate-900/70 border border-surface-border p-3"><div class="text-[11px] text-slate-500">Spec status</div><div id="reconSpecStatus" class="mt-1 text-sm font-semibold text-cyan-300">Not loaded</div></div>
           </div>
-          <p class="mt-6 text-xs text-slate-500">Keyword selection and deep scan controls will appear in the review phase.</p>
+          <div id="keywordReviewPanel" class="mt-8 text-left border-t border-surface-border pt-6">
+            <div class="flex flex-col md:flex-row md:items-end justify-between gap-3 mb-3">
+              <div>
+                <h4 class="text-sm font-semibold text-white">Review candidate keywords</h4>
+                <p class="text-xs text-slate-500">Approve the terms that should seed the next scan phase.</p>
+              </div>
+              <input id="keywordSearch" oninput="filterKeywords()" placeholder="Filter keywords..." class="w-full md:w-52 bg-slate-900 border border-surface-border rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500">
+            </div>
+            <div id="keywordList" class="max-h-64 overflow-y-auto rounded-xl border border-surface-border bg-slate-950/50 divide-y divide-surface-border">
+              <p class="p-4 text-xs text-slate-500">Loading keywords...</p>
+            </div>
+            <div class="mt-4 grid grid-cols-1 lg:grid-cols-3 gap-4">
+              <div class="lg:col-span-2 rounded-xl border border-surface-border bg-slate-900/50 p-4">
+                <label class="block text-xs font-medium text-slate-300 mb-2">Add keyword or path</label>
+                <div class="flex gap-2"><input id="manualKeyword" placeholder="e.g. /api/billing" class="flex-1 bg-slate-950 border border-surface-border rounded-lg px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-indigo-500"><button onclick="addManualKeyword()" class="px-3 py-2 text-xs font-semibold rounded-lg bg-slate-700 hover:bg-slate-600 text-white">Add</button></div>
+                <label class="block text-xs font-medium text-slate-300 mt-4 mb-2">Upload wordlist (.txt)</label>
+                <input id="wordlistUpload" type="file" accept=".txt,text/plain" onchange="loadWordlistFile(event)" class="block w-full text-xs text-slate-400 file:mr-3 file:rounded-lg file:border-0 file:bg-indigo-600 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-white hover:file:bg-indigo-500">
+                <p id="wordlistStatus" class="mt-2 text-[11px] text-slate-500">Max 2 MB and 50,000 lines. Comments and duplicates are removed.</p>
+              </div>
+              <div class="rounded-xl border border-surface-border bg-slate-900/50 p-4">
+                <label class="block text-xs font-medium text-slate-300 mb-2">Bundled list</label>
+                <select id="bundledList" onchange="refreshReviewEstimate()" class="w-full bg-slate-950 border border-surface-border rounded-lg px-3 py-2 text-xs text-white"><option value="small">Small</option><option value="api">API comprehensive</option></select>
+                <div class="mt-4 space-y-2 text-xs"><div class="flex justify-between"><span class="text-slate-500">Candidates</span><strong id="reviewCandidateCount" class="font-mono text-white">--</strong></div><div class="flex justify-between"><span class="text-slate-500">Requests</span><strong id="reviewRequestCount" class="font-mono text-white">--</strong></div><div class="flex justify-between"><span class="text-slate-500">Estimated time</span><strong id="reviewTimeEstimate" class="font-mono text-cyan-300">--</strong></div></div>
+                <button onclick="submitKeywordReview()" class="w-full mt-5 px-3 py-2.5 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg shadow-indigo-600/20">Save review & prepare deep scan</button>
+                <p id="reviewSubmitStatus" class="mt-2 text-[11px] text-slate-500"></p>
+              </div>
+            </div>
+          </div>
         </div>
 
         <!-- Results content (hidden until deep scan loaded) -->
@@ -571,6 +598,10 @@
   let scanStartTime = null;
   let sidebarOpen = true;
   let allScans = [];
+  let reviewKeywords = [];
+  let reviewUploadedText = '';
+  let reviewUploadedFilename = null;
+  let reviewDelay = 0.5;
 
   // --- Init ---
   document.addEventListener('DOMContentLoaded', () => {
@@ -740,8 +771,92 @@
     if (!resp.ok) return;
     const data = await resp.json();
     showReconReview(data);
+    await loadKeywordReview(scanId);
     document.getElementById('scanProgressMsg').textContent = 'Recon complete — review candidates before running a deep scan.';
     document.getElementById('footerScanInfo').textContent = 'Phase 1 recon complete — keyword review is next.';
+  }
+
+  async function loadKeywordReview(scanId) {
+    const resp = await fetch(`/scans/${scanId}/keywords`);
+    if (!resp.ok) return;
+    const data = await resp.json();
+    reviewKeywords = data.keywords || [];
+    renderKeywords();
+    refreshReviewEstimate();
+  }
+
+  function renderKeywords() {
+    const query = (document.getElementById('keywordSearch').value || '').toLowerCase().trim();
+    const visible = reviewKeywords.filter(item => !query || item.keyword.includes(query));
+    const list = document.getElementById('keywordList');
+    if (!visible.length) {
+      list.innerHTML = '<p class="p-4 text-xs text-slate-500">No keyword candidates match this filter.</p>';
+      return;
+    }
+    list.innerHTML = visible.map((item, index) => `<label class="flex items-center gap-3 p-3 hover:bg-slate-900 cursor-pointer"><input type="checkbox" data-keyword="${escapeHtml(item.keyword)}" ${item.approved ? 'checked' : ''} onchange="setKeywordApproval('${escapeHtml(item.keyword)}', this.checked)" class="rounded border-slate-700 text-indigo-600 focus:ring-0"><span class="font-mono text-xs text-slate-200 flex-1">${escapeHtml(item.keyword)}</span><span class="text-[10px] text-slate-500">${escapeHtml((item.sources || []).join(', '))}</span><span class="text-xs font-mono text-cyan-300">${item.count}</span></label>`).join('');
+  }
+
+  function filterKeywords() { renderKeywords(); }
+
+  function setKeywordApproval(keyword, approved) {
+    const item = reviewKeywords.find(candidate => candidate.keyword === keyword);
+    if (item) item.approved = approved;
+    refreshReviewEstimate();
+  }
+
+  function addManualKeyword() {
+    const input = document.getElementById('manualKeyword');
+    const keyword = input.value.trim().toLowerCase();
+    if (!keyword || reviewKeywords.some(item => item.keyword === keyword)) return;
+    reviewKeywords.push({ keyword, count: 1, sources: ['manual'], approved: true });
+    input.value = '';
+    renderKeywords();
+    refreshReviewEstimate();
+  }
+
+  function loadWordlistFile(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith('.txt')) { document.getElementById('wordlistStatus').textContent = 'Only .txt files are accepted.'; return; }
+    if (file.size > 2 * 1024 * 1024) { document.getElementById('wordlistStatus').textContent = 'File exceeds the 2 MB limit.'; return; }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = String(reader.result || '');
+      if (text.split(/\r?\n/).length > 50000) { document.getElementById('wordlistStatus').textContent = 'File exceeds the 50,000 line limit.'; return; }
+      reviewUploadedText = text;
+      reviewUploadedFilename = file.name;
+      document.getElementById('wordlistStatus').textContent = `${file.name} loaded — ${text.split(/\r?\n/).length} lines before cleaning.`;
+      refreshReviewEstimate();
+    };
+    reader.readAsText(file);
+  }
+
+  function cleanClientWordlist(text) {
+    return [...new Set(text.split(/\r?\n/).map(line => line.replace(/[\\x00-\\x1f\\x7f]/g, '').split('#')[0].trim().toLowerCase()).filter(Boolean))];
+  }
+
+  function refreshReviewEstimate() {
+    const bundled = document.getElementById('bundledList')?.value || 'small';
+    const bundledCount = bundled === 'api' ? 263 : 20;
+    const approved = reviewKeywords.filter(item => item.approved).map(item => item.keyword);
+    const uploaded = cleanClientWordlist(reviewUploadedText);
+    const candidates = new Set([...Array(bundledCount).keys()].map(String));
+    approved.concat(uploaded).forEach(item => candidates.add(item));
+    const count = candidates.size;
+    document.getElementById('reviewCandidateCount').textContent = count;
+    document.getElementById('reviewRequestCount').textContent = count;
+    document.getElementById('reviewTimeEstimate').textContent = `${(count * reviewDelay).toFixed(1)}s`;
+  }
+
+  async function submitKeywordReview() {
+    if (!currentScanId) return;
+    const status = document.getElementById('reviewSubmitStatus');
+    status.textContent = 'Saving review...';
+    const approved = reviewKeywords.filter(item => item.approved).map(item => item.keyword);
+    const response = await fetch(`/scans/${currentScanId}/review`, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ approved_keywords: approved, uploaded_wordlist: reviewUploadedText, uploaded_filename: reviewUploadedFilename, bundled_list: document.getElementById('bundledList').value, delay: reviewDelay }) });
+    const data = await response.json();
+    if (!response.ok) { status.textContent = data.detail || 'Review could not be saved.'; return; }
+    status.textContent = `Saved ${data.merged_candidates.length} candidates. Deep scan is the next phase.`;
   }
 
   async function fetchScanResults(scanId) {

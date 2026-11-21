@@ -1,0 +1,100 @@
+"""Review-stage wordlist validation, merging, and request estimates."""
+
+import re
+from typing import Literal
+
+from surfacelens.discovery.http.wordlist import API_WORDLIST
+
+MAX_WORDLIST_BYTES = 2 * 1024 * 1024
+MAX_WORDLIST_LINES = 50_000
+BundledListName = Literal["small", "api"]
+
+SMALL_WORDLIST = [
+    "/health",
+    "/healthz",
+    "/ready",
+    "/status",
+    "/api",
+    "/api/v1",
+    "/api/users",
+    "/api/auth",
+    "/api/login",
+    "/api/me",
+    "/api/config",
+    "/api/admin",
+    "/api/internal",
+    "/api/graphql",
+    "/graphql",
+    "/openapi.json",
+    "/swagger.json",
+    "/robots.txt",
+    "/sitemap.xml",
+]
+
+
+def clean_wordlist(content: str, filename: str | None = None) -> list[str]:
+    """Validate and clean uploaded newline-delimited candidates."""
+    if filename and not filename.lower().endswith(".txt"):
+        raise ValueError("Wordlist upload must be a .txt file")
+    if len(content.encode("utf-8")) > MAX_WORDLIST_BYTES:
+        raise ValueError("Wordlist upload exceeds the 2 MB limit")
+
+    lines = content.splitlines()
+    if len(lines) > MAX_WORDLIST_LINES:
+        raise ValueError("Wordlist upload exceeds the 50,000 line limit")
+
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for line in lines:
+        line = re.sub(r"[\x00-\x1f\x7f]", "", line)
+        line = line.split("#", 1)[0].strip().lower()
+        if line and line not in seen:
+            seen.add(line)
+            cleaned.append(line)
+    return cleaned
+
+
+def bundled_wordlist(name: BundledListName) -> list[str]:
+    if name == "small":
+        return list(dict.fromkeys(SMALL_WORDLIST))
+    if name == "api":
+        return list(dict.fromkeys(API_WORDLIST))
+    raise ValueError("Bundled list must be 'small' or 'api'")
+
+
+def merge_wordlist(
+    bundled: BundledListName,
+    approved_keywords: list[str],
+    uploaded: list[str],
+) -> list[str]:
+    """Merge candidates in stable order and remove duplicates."""
+    candidates = bundled_wordlist(bundled) + approved_keywords + uploaded
+    merged: list[str] = []
+    seen: set[str] = set()
+    for candidate in candidates:
+        normalized = re.sub(r"[\x00-\x1f\x7f]", "", candidate).strip().lower()
+        if normalized and normalized not in seen:
+            seen.add(normalized)
+            merged.append(normalized)
+    return merged
+
+
+def estimate_scan(candidate_count: int, delay: float) -> dict:
+    """Estimate one request per merged candidate for the review preview."""
+    seconds = max(0.0, candidate_count * delay)
+    return {
+        "candidate_count": candidate_count,
+        "estimated_requests": candidate_count,
+        "estimated_seconds": round(seconds, 2),
+        "estimated_time": _format_duration(seconds),
+    }
+
+
+def _format_duration(seconds: float) -> str:
+    if seconds < 60:
+        return f"{seconds:.1f}s"
+    minutes, remainder = divmod(round(seconds), 60)
+    if minutes < 60:
+        return f"{minutes}m {remainder}s"
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours}h {minutes}m"
