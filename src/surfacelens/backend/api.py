@@ -376,7 +376,13 @@ def _run_deep_scan(scan_id: str, request: ScanRequest, deep_request: DeepScanReq
         scan["phase"] = "deep"
         merged = scan["review"]["merged_wordlist"]
         discovered = [finding.path for finding in findings_db.get(scan_id, []) if finding.path]
-        generated = build_deep_wordlist(merged, discovered)
+        # Extract spec-documented paths so they're prioritized for verification
+        spec_paths: list[str] = []
+        openapi_path = Path(request.openapi_file) if request.openapi_file else None
+        spec_doc = scan.get("spec_document")
+        if spec_doc:
+            spec_paths = [path for _method, path in documented_endpoints(spec_doc)]
+        generated = build_deep_wordlist(merged, discovered, spec_paths)
         scan["generated_wordlist"] = generated
         scan["deep_scan"] = {"requested": 0, "total": len(generated), "stopped": False, "terminal_status": None}
 
@@ -398,7 +404,6 @@ def _run_deep_scan(scan_id: str, request: ScanRequest, deep_request: DeepScanReq
             stop_requested=should_stop,
             progress=update_progress,
         )
-        openapi_path = Path(request.openapi_file) if request.openapi_file else None
         recon_findings = findings_db.get(scan_id, [])
         tested_paths = set(generated[:deep_request.max_requests])
         alive_tested_paths = {f.path for f in raw_findings}
