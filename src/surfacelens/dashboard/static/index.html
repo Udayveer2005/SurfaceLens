@@ -633,6 +633,16 @@
   let reviewUploadedFilename = null;
   let reviewDelay = 0.5;
 
+  function parseUTCDate(dateStr) {
+    if (!dateStr) return null;
+    let s = String(dateStr).trim();
+    if (!s.endsWith('Z') && !s.includes('+') && !/-\d\d:\d\d$/.test(s)) {
+      s += 'Z';
+    }
+    const d = new Date(s);
+    return isNaN(d.getTime()) ? null : d;
+  }
+
   // --- Init ---
   document.addEventListener('DOMContentLoaded', () => {
     initCharts();
@@ -665,7 +675,8 @@
     }
     list.innerHTML = scans.map(s => {
       const statusColor = s.status === 'completed' ? 'text-emerald-400' : s.status === 'failed' ? 'text-rose-400' : s.status === 'awaiting_review' ? 'text-cyan-400' : 'text-amber-400';
-      const ts = new Date(s.created_at).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
+      const d = parseUTCDate(s.created_at);
+      const ts = d ? d.toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}) : '';
       const targetShort = s.target_url.replace(/^https?:\/\//, '').substring(0, 22);
       const isActive = s.scan_id === currentScanId;
       return `
@@ -1009,8 +1020,10 @@
     const highRisk = summary.high_risk_count || ((cats.shadow||0) + (cats.legacy||0));
     document.getElementById('highRiskAlertBadge').textContent = `⚠️ ${highRisk} High-Risk`;
     if (scan && scan.completed_at) {
-      const d = new Date(scan.completed_at);
-      document.getElementById('footerScanInfo').textContent = `Last scanned: ${d.toLocaleTimeString()}`;
+      const d = parseUTCDate(scan.completed_at);
+      if (d) {
+        document.getElementById('footerScanInfo').textContent = `Last scanned: ${d.toLocaleTimeString()}`;
+      }
     }
     if (scan && scan.target_url) {
       document.getElementById('navTargetLabel').textContent = scan.target_url;

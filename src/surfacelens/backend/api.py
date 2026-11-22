@@ -5,7 +5,7 @@ REST API for running scans and querying endpoint findings.
 """
 
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -24,7 +24,7 @@ from surfacelens.openapi.spec import MAX_SPEC_BYTES, documented_endpoints, load_
 from surfacelens.discovery.deep_scan import deep_scan
 from surfacelens.discovery.keywords import extract_keywords
 from surfacelens.discovery.recon import recon
-from surfacelens.models import Finding
+from surfacelens.models import Finding, Source
 
 # Regex to find <script src="..."> tags in HTML.
 _SCRIPT_SRC_RE = re.compile(r'<script[^>]+src=["\']([^"\']+)["\']', re.IGNORECASE)
@@ -255,7 +255,7 @@ def create_scan(request: ScanRequest, background_tasks: BackgroundTasks):
         "status": ScanStatus.PENDING,
         "phase": "recon",
         "target_url": request.target_url,
-        "created_at": datetime.utcnow(),
+        "created_at": datetime.now(timezone.utc),
         "completed_at": None,
         "total_findings": 0,
         "error": None,
@@ -295,7 +295,7 @@ def run_scan(scan_id: str, request: ScanRequest):
         scan.update({
             "status": ScanStatus.AWAITING_REVIEW,
             "phase": "recon",
-            "completed_at": datetime.utcnow(),
+            "completed_at": datetime.now(timezone.utc),
             "total_findings": len(findings),
             "recon_metadata": metadata,
             "spec_loaded": bool(scan.get("spec_document") or metadata.get("spec_detected")),
@@ -304,7 +304,7 @@ def run_scan(scan_id: str, request: ScanRequest):
     except Exception as e:
         scan.update({
             "status": ScanStatus.FAILED,
-            "completed_at": datetime.utcnow(),
+            "completed_at": datetime.now(timezone.utc),
             "error": str(e),
         })
 
@@ -400,14 +400,21 @@ def _run_deep_scan(scan_id: str, request: ScanRequest, deep_request: DeepScanReq
         )
         openapi_path = Path(request.openapi_file) if request.openapi_file else None
         recon_findings = findings_db.get(scan_id, [])
-        all_findings = recon_findings + raw_findings
+        tested_paths = set(generated[:deep_request.max_requests])
+        alive_tested_paths = {f.path for f in raw_findings}
+        # Prune JS-only findings that were explicitly tested in deep scan but returned 404
+        filtered_recon = [
+            f for f in recon_findings
+            if not (f.source == Source.JS_ANALYSIS and f.path in tested_paths and f.path not in alive_tested_paths)
+        ]
+        all_findings = filtered_recon + raw_findings
         findings_db[scan_id] = correlate(all_findings, openapi_path, scan.get("spec_document"))
         scan["deep_scan"].update(telemetry)
         scan["status"] = ScanStatus.STOPPED if telemetry["stopped"] else ScanStatus.COMPLETED
-        scan["completed_at"] = datetime.utcnow()
+        scan["completed_at"] = datetime.now(timezone.utc)
         scan["total_findings"] = len(findings_db[scan_id])
     except Exception as exc:
-        scan.update({"status": ScanStatus.FAILED, "completed_at": datetime.utcnow(), "error": str(exc)})
+        scan.update({"status": ScanStatus.FAILED, "completed_at": datetime.now(timezone.utc), "error": str(exc)})
 
 
 @app.post("/scans/{scan_id}/deep", response_model=ScanResponse)

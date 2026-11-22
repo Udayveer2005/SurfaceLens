@@ -77,6 +77,9 @@ def crawl(
             if 'text/html' in content_type:
                 return
 
+            method = response.request.method
+            status = response.status
+
             # Normalize the path for consistent tracking
             path = normalize_path(parsed.path)
 
