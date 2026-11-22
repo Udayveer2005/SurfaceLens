@@ -79,14 +79,14 @@ Next: Playwright crawler, then hand-off of fixtures to M2 and M3.
 
 ## Phase 7: Graph and backend (M3)
 - [ ] NetworkX graph: domain, host, endpoint, environment, source, finding nodes
-- [ ] FastAPI backend: start scan, list scans, fetch results
-- [ ] Persistence: SQLite first, with scan history
-- [ ] Build against fixture JSON from `tests/fixtures/` until real pipeline output exists
+- [x] FastAPI backend: start scan, list scans, fetch results
+- [x] Persistence: SQLite first, with scan history
+- [x] Build against fixture JSON from `tests/fixtures/` until real pipeline output exists
 
 ## Phase 8: Dashboard and report (M3, all review)
-- [ ] Minimal dashboard first (Streamlit is faster than React): findings table, filters, severity badges
+- [x] Minimal dashboard first (Streamlit is faster than React): findings table, filters, severity badges
 - [ ] Graph view
-- [ ] HTML or PDF report with evidence for each finding
+- [x] HTML or PDF report with evidence for each finding
 
 ## Phase 9: Testing and evaluation (everyone)
 - [ ] Regression tests running against the Docker target

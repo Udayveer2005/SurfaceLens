@@ -132,6 +132,10 @@
               <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
               CSV
             </button>
+            <button onclick="viewReport()" title="Open Executive HTML Security Report" class="px-2.5 py-1.5 text-[11px] font-semibold rounded-lg bg-indigo-900/60 hover:bg-indigo-800 text-indigo-300 border border-indigo-700/50 transition flex items-center gap-1">
+              <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+              Report
+            </button>
           </div>
           <button id="refreshBtn" onclick="loadScans()" class="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition" title="Refresh">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
@@ -1468,6 +1472,14 @@
       return `"${String(val).replace(/"/g,'""')}"`;
     }).join(','));
     downloadFile('surfacelens-findings.csv', [header, ...rows].join('\n'), 'text/csv');
+  }
+
+  function viewReport() {
+    if (!currentScanId) {
+      alert('Please select or complete a scan first.');
+      return;
+    }
+    window.open(`/scans/${currentScanId}/report`, '_blank');
   }
 
   function downloadFile(filename, content, mime) {

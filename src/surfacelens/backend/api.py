@@ -14,7 +14,7 @@ from uuid import uuid4
 
 import httpx
 from fastapi import FastAPI, HTTPException, BackgroundTasks
-from fastapi.responses import JSONResponse, FileResponse, PlainTextResponse
+from fastapi.responses import JSONResponse, FileResponse, PlainTextResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -26,6 +26,8 @@ from surfacelens.discovery.keywords import extract_keywords
 from surfacelens.discovery.recon import recon
 from surfacelens.models import Finding, Source
 from surfacelens.risk import RiskLevel, RiskScore
+from surfacelens.backend.database import init_db, save_scan, load_scan, list_scans as db_list_scans, delete_scan as db_delete_scan, save_findings, load_findings
+from surfacelens.backend.report import generate_html_report
 
 # Regex to find <script src="..."> tags in HTML.
 _SCRIPT_SRC_RE = re.compile(r'<script[^>]+src=["\']([^"\']+)["\']', re.IGNORECASE)
@@ -168,9 +170,27 @@ class DeepScanProgressResponse(BaseModel):
     progress: dict
 
 
-# In-memory storage (replace with DB in production)
+# SQLite persistence layer and in-memory caches
+init_db()
 scans_db = {}
 findings_db = {}
+
+
+def _hydrate_db():
+    """Populate in-memory cache with scans and findings stored in SQLite."""
+    try:
+        for s in db_list_scans(limit=1000):
+            sid = s.get("scan_id")
+            if sid:
+                scans_db[sid] = s
+                f_list = load_findings(sid)
+                if f_list is not None:
+                    findings_db[sid] = f_list
+    except Exception:
+        pass
+
+
+_hydrate_db()
 
 # Dashboard static files path
 DASHBOARD_DIR = Path(__file__).parent.parent / "dashboard"
@@ -273,6 +293,10 @@ def create_scan(request: ScanRequest, background_tasks: BackgroundTasks):
     }
 
     scans_db[scan_id] = scan
+    try:
+        save_scan(scan_id, scan)
+    except Exception:
+        pass
 
     # Run scan in background
     background_tasks.add_task(run_scan, scan_id, request)
@@ -309,11 +333,30 @@ def run_scan(scan_id: str, request: ScanRequest):
             "completed_at": datetime.now(timezone.utc),
             "error": str(e),
         })
+    finally:
+        try:
+            save_scan(scan_id, scan)
+            if scan_id in findings_db:
+                save_findings(scan_id, findings_db[scan_id], phase=scan.get("phase", "recon"))
+        except Exception:
+            pass
+
+
+def _ensure_scan_loaded(scan_id: str) -> None:
+    """Ensure scan and findings are loaded into in-memory cache from SQLite."""
+    if scan_id not in scans_db:
+        db_scan = load_scan(scan_id)
+        if db_scan:
+            scans_db[scan_id] = db_scan
+            f_list = load_findings(scan_id)
+            if f_list is not None:
+                findings_db[scan_id] = f_list
 
 
 @app.get("/scans/{scan_id}", response_model=ScanResponse)
 def get_scan(scan_id: str):
     """Get scan status and metadata."""
+    _ensure_scan_loaded(scan_id)
     if scan_id not in scans_db:
         raise HTTPException(status_code=404, detail="Scan not found")
 
@@ -323,6 +366,7 @@ def get_scan(scan_id: str):
 @app.get("/scans/{scan_id}/recon", response_model=ReconResultResponse)
 def get_recon_results(scan_id: str):
     """Return Phase 1 recon findings for review before deep scanning."""
+    _ensure_scan_loaded(scan_id)
     if scan_id not in scans_db:
         raise HTTPException(status_code=404, detail="Scan not found")
     scan = scans_db[scan_id]
@@ -330,7 +374,7 @@ def get_recon_results(scan_id: str):
         raise HTTPException(status_code=409, detail="Recon results are no longer the active phase")
     return ReconResultResponse(
         scan=ScanResponse(**scan),
-        findings=[finding.model_dump(mode="json") for finding in findings_db.get(scan_id, [])],
+        findings=[finding.model_dump(mode="json") if hasattr(finding, "model_dump") else finding for finding in findings_db.get(scan_id, [])],
         metadata=scan.get("recon_metadata", {}),
     )
 
@@ -338,6 +382,7 @@ def get_recon_results(scan_id: str):
 @app.get("/scans/{scan_id}/keywords", response_model=KeywordResultResponse)
 def get_scan_keywords(scan_id: str):
     """Return normalized keyword candidates from Phase 1 recon."""
+    _ensure_scan_loaded(scan_id)
     if scan_id not in scans_db:
         raise HTTPException(status_code=404, detail="Scan not found")
     scan = scans_db[scan_id]
@@ -349,6 +394,7 @@ def get_scan_keywords(scan_id: str):
 @app.post("/scans/{scan_id}/review", response_model=ReviewResponse)
 def submit_scan_review(scan_id: str, request: ReviewRequest):
     """Validate and store the reviewed candidate list for the next phase."""
+    _ensure_scan_loaded(scan_id)
     if scan_id not in scans_db:
         raise HTTPException(status_code=404, detail="Scan not found")
     scan = scans_db[scan_id]
@@ -368,6 +414,10 @@ def submit_scan_review(scan_id: str, request: ReviewRequest):
         "delay": request.delay,
         "merged_wordlist": merged,
     }
+    try:
+        save_scan(scan_id, scan)
+    except Exception:
+        pass
     return ReviewResponse(scan=ScanResponse(**scan), merged_candidates=merged, estimate=estimate_scan(len(merged), request.delay))
 
 
@@ -422,11 +472,19 @@ def _run_deep_scan(scan_id: str, request: ScanRequest, deep_request: DeepScanReq
         scan["total_findings"] = len(findings_db[scan_id])
     except Exception as exc:
         scan.update({"status": ScanStatus.FAILED, "completed_at": datetime.now(timezone.utc), "error": str(exc)})
+    finally:
+        try:
+            save_scan(scan_id, scan)
+            if scan_id in findings_db:
+                save_findings(scan_id, findings_db[scan_id], phase="deep")
+        except Exception:
+            pass
 
 
 @app.post("/scans/{scan_id}/deep", response_model=ScanResponse)
 def start_deep_scan(scan_id: str, request: DeepScanRequest, background_tasks: BackgroundTasks):
     """Start Phase 2 enumeration from the saved review wordlist."""
+    _ensure_scan_loaded(scan_id)
     if scan_id not in scans_db:
         raise HTTPException(status_code=404, detail="Scan not found")
     scan = scans_db[scan_id]
@@ -434,24 +492,34 @@ def start_deep_scan(scan_id: str, request: DeepScanRequest, background_tasks: Ba
         raise HTTPException(status_code=409, detail="A saved keyword review is required before deep scanning")
     scan["stop_requested"] = False
     scan["status"] = ScanStatus.AWAITING_REVIEW  # reset so _run_deep_scan can proceed
-    background_tasks.add_task(_run_deep_scan, scan_id, scan["request"], request)
+    req_obj = scan["request"]
+    if isinstance(req_obj, dict):
+        req_obj = ScanRequest(**req_obj)
+        scan["request"] = req_obj
+    background_tasks.add_task(_run_deep_scan, scan_id, req_obj, request)
     return ScanResponse(**scan)
 
 
 @app.post("/scans/{scan_id}/stop", response_model=ScanResponse)
 def stop_deep_scan(scan_id: str):
     """Request a running deep scan to stop at its next safe boundary."""
+    _ensure_scan_loaded(scan_id)
     if scan_id not in scans_db:
         raise HTTPException(status_code=404, detail="Scan not found")
     scan = scans_db[scan_id]
     if scan["phase"] != "deep" or scan["status"] != ScanStatus.RUNNING:
         raise HTTPException(status_code=409, detail="No deep scan is running")
     scan["stop_requested"] = True
+    try:
+        save_scan(scan_id, scan)
+    except Exception:
+        pass
     return ScanResponse(**scan)
 
 
 @app.get("/scans/{scan_id}/progress", response_model=DeepScanProgressResponse)
 def get_deep_scan_progress(scan_id: str):
+    _ensure_scan_loaded(scan_id)
     if scan_id not in scans_db:
         raise HTTPException(status_code=404, detail="Scan not found")
     scan = scans_db[scan_id]
@@ -460,6 +528,7 @@ def get_deep_scan_progress(scan_id: str):
 
 @app.get("/scans/{scan_id}/wordlist", response_class=PlainTextResponse)
 def download_generated_wordlist(scan_id: str):
+    _ensure_scan_loaded(scan_id)
     if scan_id not in scans_db:
         raise HTTPException(status_code=404, detail="Scan not found")
     wordlist = scans_db[scan_id].get("generated_wordlist", [])
@@ -476,6 +545,7 @@ def get_scan_results(scan_id: str, category: Optional[str] = None):
     Optional query parameter:
     - category: Filter by endpoint category (aligned, shadow, legacy, drift)
     """
+    _ensure_scan_loaded(scan_id)
     if scan_id not in scans_db:
         raise HTTPException(status_code=404, detail="Scan not found")
 
@@ -507,7 +577,7 @@ def get_scan_results(scan_id: str, category: Optional[str] = None):
             primary_status=f.primary_status,
             version=f.version,
             target_url=scan["target_url"],
-            evidence=[e.model_dump(mode="json") for finding in f.findings for e in finding.evidence],
+            evidence=[e.model_dump(mode="json") if hasattr(e, "model_dump") else e for finding in f.findings for e in getattr(finding, "evidence", [])],
             risk=f.risk.model_dump(mode="json") if f.risk else None,
         )
         for f in findings
@@ -542,13 +612,32 @@ def get_scan_results(scan_id: str, category: Optional[str] = None):
     )
 
 
+@app.get("/scans/{scan_id}/report", response_class=HTMLResponse)
+def get_scan_report(scan_id: str):
+    """
+    Generate and view/download an executive HTML security report for a completed scan.
+    """
+    result = get_scan_results(scan_id)
+    scan = scans_db[scan_id]
+    findings_data = [f.model_dump(mode="json") for f in result.findings]
+    summary_data = result.summary
+
+    html_content = generate_html_report(scan, findings_data, summary_data)
+    return HTMLResponse(content=html_content)
+
+
 @app.delete("/scans/{scan_id}", status_code=204)
 def delete_scan(scan_id: str):
-    """Delete one scan and all of its in-memory findings."""
-    if scan_id not in scans_db:
+    """Delete one scan and all of its findings from memory and database."""
+    _ensure_scan_loaded(scan_id)
+    if scan_id not in scans_db and load_scan(scan_id) is None:
         raise HTTPException(status_code=404, detail="Scan not found")
     scans_db.pop(scan_id, None)
     findings_db.pop(scan_id, None)
+    try:
+        db_delete_scan(scan_id)
+    except Exception:
+        pass
 
 
 @app.get("/scans")
