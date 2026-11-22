@@ -68,9 +68,27 @@ backend REST API, web dashboard UI, tests.
 - Interactive Swagger documentation at `/docs`
 - Modern, responsive Dark-mode Web Dashboard at `/dashboard`
 - Interactive Donut and Collector Agreement Charts
-- All 83 project tests passing ✅
+- All 167 project tests passing ✅
 
-Not built: numeric risk scoring engine, graph database.
+**Risk Prioritization & Scoring (Phase 6 DONE):**
+- Deterministic 0-100 exposure risk scoring engine (`src/surfacelens/risk/`)
+- Categorical levels: CRITICAL, HIGH, MEDIUM, LOW, INFO
+- 100% explainable contributing factor lists on every finding
+- Benign utility damping (health checks & specs score low)
+- Risk badges and modal inspector integration in Web Dashboard
+
+**SQLite Persistence & Scan History (Phase 7 DONE):**
+- Persistent SQLite storage (`src/surfacelens/backend/database.py`)
+- Automatic JSON blob serialization and deserialization of scan metadata and findings
+- Scan history and findings persist across server restarts
+- Cascading scan deletion across database and in-memory caches
+
+**Executive HTML Report Export (Phase 8 DONE):**
+- Self-contained, printable HTML security report (`src/surfacelens/backend/report.py`)
+- Executive summary, risk score breakdown, endpoint inventory, and evidence detail
+- One-click "📄 Report" button in Web Dashboard and `/scans/{id}/report` endpoint
+
+Not built: graph database.
 
 ## Testing
 - Answer key: docs/ground-truth.md. Compare results against it.

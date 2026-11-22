@@ -15,8 +15,17 @@ SMALL_WORDLIST = [
     "/ready",
     "/status",
     "/api",
-    "/api/v1",
     "/api/users",
+    "/api/orders",
+    "/api/products",
+    "/api/reports",
+    "/api/v1",
+    "/api/v1/users",
+    "/api/v1/orders",
+    "/api/v2/users",
+    "/api/internal/config",
+    "/api/internal/metrics",
+    "/api/admin/debug",
     "/api/auth",
     "/api/login",
     "/api/me",
@@ -26,6 +35,7 @@ SMALL_WORDLIST = [
     "/api/graphql",
     "/graphql",
     "/openapi.json",
+    "/openapi.yaml",
     "/swagger.json",
     "/robots.txt",
     "/sitemap.xml",
@@ -67,8 +77,15 @@ def merge_wordlist(
     approved_keywords: list[str],
     uploaded: list[str],
 ) -> list[str]:
-    """Merge candidates in stable order and remove duplicates."""
-    candidates = bundled_wordlist(bundled) + approved_keywords + uploaded
+    """Merge candidates in stable order and remove duplicates.
+
+    Always includes SMALL_WORDLIST as a baseline regardless of bundled list
+    selection, so critical paths like /api/v1/*, /api/internal/* are tested.
+    """
+    # Always include the small baseline, then the selected bundled list, then user input
+    baseline = list(SMALL_WORDLIST)
+    selected = bundled_wordlist(bundled)
+    candidates = baseline + selected + approved_keywords + uploaded
     merged: list[str] = []
     seen: set[str] = set()
     for candidate in candidates:
@@ -79,8 +96,18 @@ def merge_wordlist(
     return merged
 
 
-def build_deep_wordlist(merged: list[str], discovered_paths: list[str]) -> list[str]:
-    """Expand reviewed candidates with path, version, parent, and suffix variants."""
+def build_deep_wordlist(
+    merged: list[str],
+    discovered_paths: list[str],
+    spec_paths: list[str] | None = None,
+) -> list[str]:
+    """Expand reviewed candidates with path, version, parent, and suffix variants.
+
+    Priority order (front of list = tested first within max_requests):
+    1. Spec-documented paths — verify what's supposed to be live
+    2. JS-discovered full paths — verify or prune dead references
+    3. Expanded keyword variants — explore the unknown
+    """
     suffixes = ("me", "all", "count", "export", "admin", "debug", "internal")
     # Filter out static files, images, stylesheets from discovered paths
     clean_discovered = [
@@ -90,6 +117,18 @@ def build_deep_wordlist(merged: list[str], discovered_paths: list[str]) -> list[
             ".css", ".js", ".map", ".woff", ".woff2", ".ttf", ".pdf", ".xml", ".html", ".htm"
         ))
     ]
+
+    # Build priority paths that go at the front of the list
+    priority: list[str] = []
+    if spec_paths:
+        for p in spec_paths:
+            priority.append(p)
+            # If path has parameters like {id} or {user_id}, also test a concrete parameter sample
+            if "{" in p:
+                concrete = re.sub(r"\{[^}]+\}", "1", p)
+                priority.append(concrete)
+    priority.extend(clean_discovered)
+
     seeds = list(merged) + clean_discovered
     expanded: list[str] = []
     for seed in seeds:
@@ -114,9 +153,11 @@ def build_deep_wordlist(merged: list[str], discovered_paths: list[str]) -> list[
             if len(parts) >= 2 and parts[0] == "api" and parts[1].startswith("v"):
                 variants.add(base.rstrip("/") + "/" + suffix)
         expanded.extend(variants)
+
+    # Deduplicate: priority paths first, then expanded
     result: list[str] = []
     seen: set[str] = set()
-    for candidate in expanded:
+    for candidate in priority + expanded:
         if candidate not in seen:
             seen.add(candidate)
             result.append(candidate)

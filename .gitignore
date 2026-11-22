@@ -58,8 +58,13 @@ cover/
 # Django stuff:
 *.log
 local_settings.py
+# SQLite database files
 db.sqlite3
 db.sqlite3-journal
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
 
 # Flask stuff:
 instance/

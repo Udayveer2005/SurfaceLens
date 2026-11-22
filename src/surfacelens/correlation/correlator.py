@@ -10,6 +10,7 @@ from typing import List, Set, Tuple
 
 from surfacelens.correlation.models import CorrelatedFinding, EndpointCategory
 from surfacelens.models import Finding, Source
+from surfacelens.risk import score_endpoint
 from surfacelens.openapi import parse_openapi
 from surfacelens.openapi.spec import canonical_path
 from surfacelens.utils.paths import normalize_path
@@ -77,13 +78,17 @@ def correlate(
                 asset="unknown",
                 category=EndpointCategory.DOCUMENTED_NOT_OBSERVED,
                 documented=True,
-                confidence=1.0,
+                confidence=0.5,
                 sources=[],
                 source_count=0,
                 status_codes=[],
                 primary_status=None,
                 findings=[],
             ))
+
+    # Calculate explainable exposure risk scores
+    for item in correlated:
+        item.risk = score_endpoint(item)
 
     return correlated
 
@@ -130,8 +135,8 @@ def _correlate_group(
         method, path, is_documented, version, primary_status, has_openapi, path_documented=path_documented
     )
 
-    # Calculate confidence (more sources = higher confidence)
-    confidence = min(1.0, 0.5 + (source_count * 0.25))
+    # Calculate granular confidence based on validation level
+    confidence = _calculate_confidence(source_count, sources, primary_status, is_documented)
 
     return CorrelatedFinding(
         method=method,
@@ -148,6 +153,26 @@ def _correlate_group(
         findings=findings,
         version=version,
     )
+
+
+def _calculate_confidence(
+    source_count: int,
+    sources: list[str],
+    primary_status: int | None,
+    documented: bool | None,
+) -> float:
+    """Calculate granular discovery confidence based on validation level."""
+    if source_count >= 3:
+        return 1.0
+    if source_count == 2:
+        return 0.90 if primary_status is not None else 0.80
+    if source_count == 1:
+        if primary_status is not None:
+            return 0.75
+        return 0.50
+    if documented:
+        return 0.50
+    return 0.40
 
 
 def _classify_endpoint(

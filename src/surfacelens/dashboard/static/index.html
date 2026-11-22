@@ -132,6 +132,10 @@
               <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
               CSV
             </button>
+            <button onclick="viewReport()" title="Open Executive HTML Security Report" class="px-2.5 py-1.5 text-[11px] font-semibold rounded-lg bg-indigo-900/60 hover:bg-indigo-800 text-indigo-300 border border-indigo-700/50 transition flex items-center gap-1">
+              <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+              Report
+            </button>
           </div>
           <button id="refreshBtn" onclick="loadScans()" class="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition" title="Refresh">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
@@ -403,6 +407,7 @@
                     <th class="py-3 px-4 w-20">Method</th>
                     <th class="py-3 px-4">Endpoint Path</th>
                     <th class="py-3 px-4">Classification</th>
+                    <th class="py-3 px-4 w-24">Risk</th>
                     <th class="py-3 px-4 w-24">Status</th>
                     <th class="py-3 px-4">Discovered By</th>
                     <th class="py-3 px-4 w-28">Confidence</th>
@@ -410,7 +415,7 @@
                   </tr>
                 </thead>
                 <tbody id="findingsTableBody" class="divide-y divide-surface-border">
-                  <tr><td colspan="7" class="py-10 text-center text-slate-500">Run a scan to see findings</td></tr>
+                  <tr><td colspan="8" class="py-10 text-center text-slate-500">Run a scan to see findings</td></tr>
                 </tbody>
               </table>
             </div>
@@ -450,6 +455,15 @@
           <span class="text-xs font-mono" id="modalStatusLabel">HTTP 200</span>
         </div>
         <p class="text-xs mt-1" id="modalCategoryDesc">Description.</p>
+      </div>
+
+      <!-- Exposure Risk Prioritization -->
+      <div class="p-3.5 rounded-xl border border-slate-800 bg-slate-900/80" id="modalRiskBox">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-semibold uppercase tracking-wider text-slate-300">Exposure Prioritization</span>
+          <span id="modalRiskBadge" class="text-xs font-mono font-bold px-2 py-0.5 rounded">--</span>
+        </div>
+        <div id="modalRiskReasons" class="mt-2 space-y-1 text-xs text-slate-400"></div>
       </div>
 
       <!-- Response Headers (if available) -->
@@ -633,6 +647,16 @@
   let reviewUploadedFilename = null;
   let reviewDelay = 0.5;
 
+  function parseUTCDate(dateStr) {
+    if (!dateStr) return null;
+    let s = String(dateStr).trim();
+    if (!s.endsWith('Z') && !s.includes('+') && !/-\d\d:\d\d$/.test(s)) {
+      s += 'Z';
+    }
+    const d = new Date(s);
+    return isNaN(d.getTime()) ? null : d;
+  }
+
   // --- Init ---
   document.addEventListener('DOMContentLoaded', () => {
     initCharts();
@@ -665,7 +689,8 @@
     }
     list.innerHTML = scans.map(s => {
       const statusColor = s.status === 'completed' ? 'text-emerald-400' : s.status === 'failed' ? 'text-rose-400' : s.status === 'awaiting_review' ? 'text-cyan-400' : 'text-amber-400';
-      const ts = new Date(s.created_at).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
+      const d = parseUTCDate(s.created_at);
+      const ts = d ? d.toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}) : '';
       const targetShort = s.target_url.replace(/^https?:\/\//, '').substring(0, 22);
       const isActive = s.scan_id === currentScanId;
       return `
@@ -744,6 +769,15 @@
       const scan = await resp.json();
       if (scan.status === 'completed' || scan.status === 'stopped') {
         await fetchScanResults(scanId);
+      } else if (scan.status === 'failed') {
+        // If phase 1 recon produced findings, show them in review mode with error
+        if (scan.phase === 'recon' || scan.total_findings > 0) {
+          await fetchReconResults(scanId);
+        } else {
+          showEmptyState();
+        }
+        document.getElementById('deepProgressPanel').classList.add('hidden');
+        document.getElementById('reviewSubmitStatus').textContent = `Scan failed: ${scan.error || 'Unknown error'}`;
       } else if (scan.status === 'awaiting_review') {
         await fetchReconResults(scanId);
       } else if (scan.status === 'running' || scan.status === 'pending') {
@@ -1009,8 +1043,10 @@
     const highRisk = summary.high_risk_count || ((cats.shadow||0) + (cats.legacy||0));
     document.getElementById('highRiskAlertBadge').textContent = `⚠️ ${highRisk} High-Risk`;
     if (scan && scan.completed_at) {
-      const d = new Date(scan.completed_at);
-      document.getElementById('footerScanInfo').textContent = `Last scanned: ${d.toLocaleTimeString()}`;
+      const d = parseUTCDate(scan.completed_at);
+      if (d) {
+        document.getElementById('footerScanInfo').textContent = `Last scanned: ${d.toLocaleTimeString()}`;
+      }
     }
     if (scan && scan.target_url) {
       document.getElementById('navTargetLabel').textContent = scan.target_url;
@@ -1052,7 +1088,7 @@
     document.getElementById('filteredCountBadge').textContent = filtered.length;
 
     if (filtered.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="7" class="py-8 text-center text-slate-500">${allFindings.length === 0 ? 'Run a scan to see findings' : 'No endpoints matched your filter.'}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="8" class="py-8 text-center text-slate-500">${allFindings.length === 0 ? 'Run a scan to see findings' : 'No endpoints matched your filter.'}</td></tr>`;
       return;
     }
 
@@ -1064,6 +1100,7 @@
           <td class="py-3 px-4 font-mono font-semibold">${getMethodBadge(f.method)}</td>
           <td class="py-3 px-4 font-mono text-slate-200"><span class="hover:text-indigo-400 transition">${escapeHtml(f.path)}</span></td>
           <td class="py-3 px-4">${getCategoryBadge(f.category)}</td>
+          <td class="py-3 px-4">${getRiskBadge(f.risk)}</td>
           <td class="py-3 px-4">${getStatusBadge(f.primary_status)}</td>
           <td class="py-3 px-4">${getSourcesPills(f.sources)}</td>
           <td class="py-3 px-4">${getConfidenceBar(f.confidence)}</td>
@@ -1071,6 +1108,21 @@
         </tr>
       `;
     }).join('');
+  }
+
+  function getRiskBadge(risk) {
+    if (!risk) return '<span class="text-slate-600 font-mono text-[10px]">--</span>';
+    const score = risk.score || 0;
+    const lvl = (risk.level || 'info').toLowerCase();
+    const colors = {
+      critical: 'bg-rose-500/20 text-rose-300 border-rose-500/40',
+      high: 'bg-orange-500/20 text-orange-300 border-orange-500/40',
+      medium: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
+      low: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
+      info: 'bg-slate-800 text-slate-400 border-slate-700',
+    };
+    const cls = colors[lvl] || colors.info;
+    return `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold border ${cls}">${lvl.toUpperCase()} ${score}</span>`;
   }
 
   function getMethodBadge(method) {
@@ -1157,6 +1209,30 @@
     box.className = `p-3.5 rounded-xl border ${v.cls}`;
     label.textContent = v.lbl;
     desc.textContent = v.msg;
+
+    // Exposure Risk Prioritization
+    const riskBox = document.getElementById('modalRiskBox');
+    const riskBadge = document.getElementById('modalRiskBadge');
+    const riskReasons = document.getElementById('modalRiskReasons');
+    if (f.risk) {
+      riskBox.classList.remove('hidden');
+      const r = f.risk;
+      const score = r.score || 0;
+      const level = (r.level || 'info').toUpperCase();
+      let colorClass = 'bg-slate-800 text-slate-400 border border-slate-700';
+      if (r.level === 'critical') colorClass = 'bg-rose-500/20 text-rose-300 border border-rose-500/40';
+      else if (r.level === 'high') colorClass = 'bg-orange-500/20 text-orange-300 border border-orange-500/40';
+      else if (r.level === 'medium') colorClass = 'bg-amber-500/20 text-amber-300 border border-amber-500/40';
+      else if (r.level === 'low') colorClass = 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40';
+
+      riskBadge.className = `text-xs font-mono font-bold px-2 py-0.5 rounded ${colorClass}`;
+      riskBadge.textContent = `${level} (${score}/100)`;
+      riskReasons.innerHTML = (r.reasons && r.reasons.length > 0)
+        ? r.reasons.map(reason => `<div class="flex items-center gap-1.5"><span class="text-indigo-400">•</span><span>${escapeHtml(reason)}</span></div>`).join('')
+        : '<p class="text-slate-500 text-[11px]">No specific risk flags detected.</p>';
+    } else {
+      riskBox.classList.add('hidden');
+    }
 
     // Response headers captured by the HTTP probe.
     const headerLines = [];
@@ -1396,6 +1472,14 @@
       return `"${String(val).replace(/"/g,'""')}"`;
     }).join(','));
     downloadFile('surfacelens-findings.csv', [header, ...rows].join('\n'), 'text/csv');
+  }
+
+  function viewReport() {
+    if (!currentScanId) {
+      alert('Please select or complete a scan first.');
+      return;
+    }
+    window.open(`/scans/${currentScanId}/report`, '_blank');
   }
 
   function downloadFile(filename, content, mime) {
