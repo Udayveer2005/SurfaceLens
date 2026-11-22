@@ -405,7 +405,7 @@ def _run_deep_scan(scan_id: str, request: ScanRequest, deep_request: DeepScanReq
         # Prune JS-only findings that were explicitly tested in deep scan but returned 404
         filtered_recon = [
             f for f in recon_findings
-            if not (f.source == Source.JS_ANALYSIS and f.path in tested_paths and f.path not in alive_tested_paths)
+            if not (f.source == Source.JAVASCRIPT and f.path in tested_paths and f.path not in alive_tested_paths)
         ]
         all_findings = filtered_recon + raw_findings
         findings_db[scan_id] = correlate(all_findings, openapi_path, scan.get("spec_document"))
@@ -423,9 +423,10 @@ def start_deep_scan(scan_id: str, request: DeepScanRequest, background_tasks: Ba
     if scan_id not in scans_db:
         raise HTTPException(status_code=404, detail="Scan not found")
     scan = scans_db[scan_id]
-    if scan["status"] != ScanStatus.AWAITING_REVIEW or not scan.get("review"):
+    if scan["status"] not in (ScanStatus.AWAITING_REVIEW, ScanStatus.FAILED) or not scan.get("review"):
         raise HTTPException(status_code=409, detail="A saved keyword review is required before deep scanning")
     scan["stop_requested"] = False
+    scan["status"] = ScanStatus.AWAITING_REVIEW  # reset so _run_deep_scan can proceed
     background_tasks.add_task(_run_deep_scan, scan_id, scan["request"], request)
     return ScanResponse(**scan)
 

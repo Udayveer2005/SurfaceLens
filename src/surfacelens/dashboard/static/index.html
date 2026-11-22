@@ -755,6 +755,15 @@
       const scan = await resp.json();
       if (scan.status === 'completed' || scan.status === 'stopped') {
         await fetchScanResults(scanId);
+      } else if (scan.status === 'failed') {
+        // If phase 1 recon produced findings, show them in review mode with error
+        if (scan.phase === 'recon' || scan.total_findings > 0) {
+          await fetchReconResults(scanId);
+        } else {
+          showEmptyState();
+        }
+        document.getElementById('deepProgressPanel').classList.add('hidden');
+        document.getElementById('reviewSubmitStatus').textContent = `Scan failed: ${scan.error || 'Unknown error'}`;
       } else if (scan.status === 'awaiting_review') {
         await fetchReconResults(scanId);
       } else if (scan.status === 'running' || scan.status === 'pending') {
