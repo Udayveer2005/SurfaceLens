@@ -68,9 +68,16 @@ backend REST API, web dashboard UI, tests.
 - Interactive Swagger documentation at `/docs`
 - Modern, responsive Dark-mode Web Dashboard at `/dashboard`
 - Interactive Donut and Collector Agreement Charts
-- All 83 project tests passing ✅
+- All 157 project tests passing ✅
 
-Not built: numeric risk scoring engine, graph database.
+**Risk Prioritization & Scoring (Phase 6 DONE):**
+- Deterministic 0-100 exposure risk scoring engine (`src/surfacelens/risk/`)
+- Categorical levels: CRITICAL, HIGH, MEDIUM, LOW, INFO
+- 100% explainable contributing factor lists on every finding
+- Benign utility damping (health checks & specs score low)
+- Risk badges and modal inspector integration in Web Dashboard
+
+Not built: graph database.
 
 ## Testing
 - Answer key: docs/ground-truth.md. Compare results against it.

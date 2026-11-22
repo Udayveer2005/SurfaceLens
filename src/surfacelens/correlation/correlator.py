@@ -10,6 +10,7 @@ from typing import List, Set, Tuple
 
 from surfacelens.correlation.models import CorrelatedFinding, EndpointCategory
 from surfacelens.models import Finding, Source
+from surfacelens.risk import score_endpoint
 from surfacelens.openapi import parse_openapi
 from surfacelens.openapi.spec import canonical_path
 from surfacelens.utils.paths import normalize_path
@@ -84,6 +85,10 @@ def correlate(
                 primary_status=None,
                 findings=[],
             ))
+
+    # Calculate explainable exposure risk scores
+    for item in correlated:
+        item.risk = score_endpoint(item)
 
     return correlated
 

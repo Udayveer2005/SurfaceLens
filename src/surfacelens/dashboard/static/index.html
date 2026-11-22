@@ -403,6 +403,7 @@
                     <th class="py-3 px-4 w-20">Method</th>
                     <th class="py-3 px-4">Endpoint Path</th>
                     <th class="py-3 px-4">Classification</th>
+                    <th class="py-3 px-4 w-24">Risk</th>
                     <th class="py-3 px-4 w-24">Status</th>
                     <th class="py-3 px-4">Discovered By</th>
                     <th class="py-3 px-4 w-28">Confidence</th>
@@ -410,7 +411,7 @@
                   </tr>
                 </thead>
                 <tbody id="findingsTableBody" class="divide-y divide-surface-border">
-                  <tr><td colspan="7" class="py-10 text-center text-slate-500">Run a scan to see findings</td></tr>
+                  <tr><td colspan="8" class="py-10 text-center text-slate-500">Run a scan to see findings</td></tr>
                 </tbody>
               </table>
             </div>
@@ -450,6 +451,15 @@
           <span class="text-xs font-mono" id="modalStatusLabel">HTTP 200</span>
         </div>
         <p class="text-xs mt-1" id="modalCategoryDesc">Description.</p>
+      </div>
+
+      <!-- Exposure Risk Prioritization -->
+      <div class="p-3.5 rounded-xl border border-slate-800 bg-slate-900/80" id="modalRiskBox">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-semibold uppercase tracking-wider text-slate-300">Exposure Prioritization</span>
+          <span id="modalRiskBadge" class="text-xs font-mono font-bold px-2 py-0.5 rounded">--</span>
+        </div>
+        <div id="modalRiskReasons" class="mt-2 space-y-1 text-xs text-slate-400"></div>
       </div>
 
       <!-- Response Headers (if available) -->
@@ -1074,7 +1084,7 @@
     document.getElementById('filteredCountBadge').textContent = filtered.length;
 
     if (filtered.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="7" class="py-8 text-center text-slate-500">${allFindings.length === 0 ? 'Run a scan to see findings' : 'No endpoints matched your filter.'}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="8" class="py-8 text-center text-slate-500">${allFindings.length === 0 ? 'Run a scan to see findings' : 'No endpoints matched your filter.'}</td></tr>`;
       return;
     }
 
@@ -1086,6 +1096,7 @@
           <td class="py-3 px-4 font-mono font-semibold">${getMethodBadge(f.method)}</td>
           <td class="py-3 px-4 font-mono text-slate-200"><span class="hover:text-indigo-400 transition">${escapeHtml(f.path)}</span></td>
           <td class="py-3 px-4">${getCategoryBadge(f.category)}</td>
+          <td class="py-3 px-4">${getRiskBadge(f.risk)}</td>
           <td class="py-3 px-4">${getStatusBadge(f.primary_status)}</td>
           <td class="py-3 px-4">${getSourcesPills(f.sources)}</td>
           <td class="py-3 px-4">${getConfidenceBar(f.confidence)}</td>
@@ -1093,6 +1104,21 @@
         </tr>
       `;
     }).join('');
+  }
+
+  function getRiskBadge(risk) {
+    if (!risk) return '<span class="text-slate-600 font-mono text-[10px]">--</span>';
+    const score = risk.score || 0;
+    const lvl = (risk.level || 'info').toLowerCase();
+    const colors = {
+      critical: 'bg-rose-500/20 text-rose-300 border-rose-500/40',
+      high: 'bg-orange-500/20 text-orange-300 border-orange-500/40',
+      medium: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
+      low: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
+      info: 'bg-slate-800 text-slate-400 border-slate-700',
+    };
+    const cls = colors[lvl] || colors.info;
+    return `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold border ${cls}">${lvl.toUpperCase()} ${score}</span>`;
   }
 
   function getMethodBadge(method) {
@@ -1179,6 +1205,30 @@
     box.className = `p-3.5 rounded-xl border ${v.cls}`;
     label.textContent = v.lbl;
     desc.textContent = v.msg;
+
+    // Exposure Risk Prioritization
+    const riskBox = document.getElementById('modalRiskBox');
+    const riskBadge = document.getElementById('modalRiskBadge');
+    const riskReasons = document.getElementById('modalRiskReasons');
+    if (f.risk) {
+      riskBox.classList.remove('hidden');
+      const r = f.risk;
+      const score = r.score || 0;
+      const level = (r.level || 'info').toUpperCase();
+      let colorClass = 'bg-slate-800 text-slate-400 border border-slate-700';
+      if (r.level === 'critical') colorClass = 'bg-rose-500/20 text-rose-300 border border-rose-500/40';
+      else if (r.level === 'high') colorClass = 'bg-orange-500/20 text-orange-300 border border-orange-500/40';
+      else if (r.level === 'medium') colorClass = 'bg-amber-500/20 text-amber-300 border border-amber-500/40';
+      else if (r.level === 'low') colorClass = 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40';
+
+      riskBadge.className = `text-xs font-mono font-bold px-2 py-0.5 rounded ${colorClass}`;
+      riskBadge.textContent = `${level} (${score}/100)`;
+      riskReasons.innerHTML = (r.reasons && r.reasons.length > 0)
+        ? r.reasons.map(reason => `<div class="flex items-center gap-1.5"><span class="text-indigo-400">•</span><span>${escapeHtml(reason)}</span></div>`).join('')
+        : '<p class="text-slate-500 text-[11px]">No specific risk flags detected.</p>';
+    } else {
+      riskBox.classList.add('hidden');
+    }
 
     // Response headers captured by the HTTP probe.
     const headerLines = [];

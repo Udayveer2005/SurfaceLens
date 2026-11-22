@@ -11,6 +11,7 @@ from typing import List
 from pydantic import BaseModel, Field
 
 from surfacelens.models import Finding
+from surfacelens.risk.models import RiskScore
 
 
 class EndpointCategory(str, Enum):
@@ -52,6 +53,7 @@ class CorrelatedFinding(BaseModel):
     # Metadata
     timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     version: str | None = None
+    risk: RiskScore | None = None
 
     def __str__(self) -> str:
         return f"{self.category.value.upper()}: {self.method} {self.path} (sources: {self.source_count})"

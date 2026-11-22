@@ -25,6 +25,7 @@ from surfacelens.discovery.deep_scan import deep_scan
 from surfacelens.discovery.keywords import extract_keywords
 from surfacelens.discovery.recon import recon
 from surfacelens.models import Finding, Source
+from surfacelens.risk import RiskLevel, RiskScore
 
 # Regex to find <script src="..."> tags in HTML.
 _SCRIPT_SRC_RE = re.compile(r'<script[^>]+src=["\']([^"\']+)["\']', re.IGNORECASE)
@@ -116,6 +117,7 @@ class FindingResponse(BaseModel):
     version: Optional[str]
     target_url: str
     evidence: List[dict] = Field(default_factory=list)
+    risk: Optional[dict] = None
 
 
 class ScanResultResponse(BaseModel):
@@ -506,12 +508,14 @@ def get_scan_results(scan_id: str, category: Optional[str] = None):
             version=f.version,
             target_url=scan["target_url"],
             evidence=[e.model_dump(mode="json") for finding in f.findings for e in finding.evidence],
+            risk=f.risk.model_dump(mode="json") if f.risk else None,
         )
         for f in findings
     ]
 
     # Generate summary
     all_findings = findings_db.get(scan_id, [])
+    high_risk_calc = sum(1 for f in all_findings if f.risk and f.risk.level in (RiskLevel.CRITICAL, RiskLevel.HIGH))
     summary = {
         "total": len(all_findings),
         "by_category": {
@@ -521,7 +525,14 @@ def get_scan_results(scan_id: str, category: Optional[str] = None):
             "drift": sum(1 for f in all_findings if f.category == EndpointCategory.DRIFT),
             "documented_not_observed": sum(1 for f in all_findings if f.category == EndpointCategory.DOCUMENTED_NOT_OBSERVED),
         },
-        "high_risk_count": sum(1 for f in all_findings if f.category in [EndpointCategory.SHADOW, EndpointCategory.LEGACY]),
+        "by_risk": {
+            "critical": sum(1 for f in all_findings if f.risk and f.risk.level == RiskLevel.CRITICAL),
+            "high": sum(1 for f in all_findings if f.risk and f.risk.level == RiskLevel.HIGH),
+            "medium": sum(1 for f in all_findings if f.risk and f.risk.level == RiskLevel.MEDIUM),
+            "low": sum(1 for f in all_findings if f.risk and f.risk.level == RiskLevel.LOW),
+            "info": sum(1 for f in all_findings if f.risk and f.risk.level == RiskLevel.INFO),
+        },
+        "high_risk_count": high_risk_calc if high_risk_calc > 0 else sum(1 for f in all_findings if f.category in [EndpointCategory.SHADOW, EndpointCategory.LEGACY]),
     }
 
     return ScanResultResponse(

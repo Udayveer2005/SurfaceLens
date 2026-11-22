@@ -71,11 +71,11 @@ Next: Playwright crawler, then hand-off of fixtures to M2 and M3.
 - [ ] Environment heuristic: dev, staging, test, beta, production, else unknown
 - Done when: classification results match the "Expected SurfaceLens result" column.
 
-## Phase 6: Risk prioritization (M2, with M1 and M3)
-- [ ] Explainable exposure score from: public reachability, environment, documentation status, legacy status, auth observation (401/403), number of independent sources
-- [ ] Every score ships with a plain-language reason list
-- [ ] Document it as an exposure-prioritization score, not a vulnerability severity
-- [ ] Benign endpoints like `/health` must score low
+## Phase 6: Risk prioritization (DONE)
+- [x] Explainable exposure score from: public reachability, environment, documentation status, legacy status, auth observation (401/403), number of independent sources
+- [x] Every score ships with a plain-language reason list
+- [x] Document it as an exposure-prioritization score, not a vulnerability severity
+- [x] Benign endpoints like `/health` must score low
 
 ## Phase 7: Graph and backend (M3)
 - [ ] NetworkX graph: domain, host, endpoint, environment, source, finding nodes
