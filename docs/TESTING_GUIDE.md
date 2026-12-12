@@ -30,16 +30,20 @@
 Run the full test suite to verify everything works:
 
 ```bash
-# Run all 83 tests
-pytest -v
+# Run all unit and integration tests (175 total)
+pytest tests/unit tests/integration -v
 
 # Or run specific test groups:
-pytest tests/integration/test_backend_api.py -v     # Backend API tests
-pytest tests/integration/test_dashboard.py -v       # Dashboard tests
-pytest tests/integration/test_correlation.py -v     # Correlation tests
+pytest tests/integration/test_ground_truth_regression.py -v  # End-to-end ground truth regression
+pytest tests/integration/test_backend_api.py -v             # Backend API tests
+pytest tests/integration/test_dashboard.py -v               # Dashboard tests
+pytest tests/integration/test_correlation.py -v             # Correlation tests
+
+# Run standalone ground-truth accuracy report:
+python scripts/evaluate_ground_truth.py
 ```
 
-**Expected result:** All 83 tests should pass ✅
+**Expected result:** All 175 tests should pass ✅
 
 ---
 
@@ -69,13 +73,15 @@ Open a **new terminal** and try these:
 curl http://localhost:8080/health
 # Expected: {"status":"healthy"}
 
-# 2. Create a new scan
+# 2. Create a new scan (authorized + allowlist required)
 curl -X POST http://localhost:8080/scans \
   -H "Content-Type: application/json" \
   -d '{
     "target_url": "http://localhost:8000",
     "openapi_file": "test-environment/api-target/openapi.yaml",
-    "collectors": ["http_probe", "crawler"]
+    "collectors": ["recon"],
+    "authorized": true,
+    "authorization_allowlist": ["http://localhost:8000"]
   }'
 
 # Expected: Returns JSON with scan_id like:

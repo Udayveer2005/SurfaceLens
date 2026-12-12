@@ -91,3 +91,24 @@ def test_recon_page_title_is_stored_as_evidence():
 
     homepage = next(f for f in findings if f.path == "/")
     assert homepage.evidence[0].raw["title"] == "Operations Console"
+
+
+def test_recon_strips_html_tags_from_links_and_can_skip_crawler():
+    def handler(request):
+        if request.url.path == "/":
+            body = (
+                '<html><title>Uni Portal</title>'
+                '<a href="/admissions" class="btn"><span>Admissions</span> <img src="x.png" alt="icon"/></a>'
+                '<a href="/news">' + ("word " * 12) + '</a>'
+                '</html>'
+            )
+            return httpx.Response(200, headers={"content-type": "text/html"}, text=body, request=request)
+        return httpx.Response(404, headers={"content-type": "text/plain"}, request=request)
+
+    transport = httpx.MockTransport(handler)
+    with patch("surfacelens.discovery.recon.httpx.Client", lambda **kwargs: FakeClient(transport, **kwargs)), \
+         patch("surfacelens.discovery.recon.crawl") as mock_crawl:
+        _, metadata = recon("https://example.test", enable_crawler=False)
+
+    mock_crawl.assert_not_called()
+    assert metadata["link_text"] == ["Admissions"]

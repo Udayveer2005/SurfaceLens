@@ -13,20 +13,41 @@ _STOP_WORDS = {
     "static", "the", "to", "url", "v", "www", "xml", "yaml", "yml",
     "wp", "content", "themes", "includes", "plugins", "jquery", "bootstrap",
     "min", "bundle", "dist", "vendor", "node", "modules",
+    # HTML / CMS / marketing navigation noise
+    "class", "href", "width", "height", "title", "alt", "span", "div", "img", "svg",
+    "target", "blank", "rel", "aria", "label", "role", "type", "style", "script",
+    "click", "read", "more", "view", "all", "new", "home", "about", "contact",
+    "privacy", "policy", "terms", "conditions", "copyright", "reserved",
+    "learn", "explore", "discover", "welcome", "back", "next", "prev", "menu", "nav",
+    "footer", "header", "sidebar", "close", "open", "skip", "main", "top",
+    "apply", "applied", "now", "here", "for", "with", "this", "that", "your", "our",
+    "in", "at", "by", "or", "is", "are", "be", "was", "has", "have",
+    "txt", "index", "robot", "robots", "sitemap", "sitemaps", "news", "blog",
 }
-_HASH_RE = re.compile(r"^(?:[a-f0-9]{8,}|[a-z0-9]*\d[a-z0-9]*\d[a-z0-9]*)$", re.IGNORECASE)
+_HASH_RE = re.compile(r"^(?:[a-f0-9]{8,}|[a-z0-9]*\d[a-z0-9]*)$", re.IGNORECASE)
 _CAMEL_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 _TOKEN_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9]*")
+_NON_NOUN_SUFFIXES = ("ed", "ing", "ly", "ful", "less", "ous", "ive", "able", "ible")
+_HIGH_SIGNAL_SOURCES = {"path", "javascript", "json"}
 
 
 def _is_candidate(token: str) -> bool:
-    return bool(token) and token not in _STOP_WORDS and not token.isdigit() and not _HASH_RE.fullmatch(token)
+    return (
+        len(token) >= 3
+        and token not in _STOP_WORDS
+        and not token.isdigit()
+        and not _HASH_RE.fullmatch(token)
+    )
 
 
 def _singular_plural(token: str) -> set[str]:
     forms = {token}
+    if token.endswith(_NON_NOUN_SUFFIXES):
+        return forms
     if token.endswith("ies") and len(token) > 3:
         forms.add(token[:-3] + "y")
+    elif token.endswith("y") and len(token) > 3 and token[-2] not in "aeiou":
+        forms.add(token[:-1] + "ies")
     elif token.endswith(("s", "x", "z", "ch", "sh")) and not token.endswith(("ss", "us", "is")):
         forms.add(token[:-1] if token.endswith("s") else token)
     elif not token.endswith("s"):
@@ -52,8 +73,12 @@ def _add(values: Iterable[str], source: str, counts: dict[str, int], sources: di
             sources[token].add(source)
 
 
-def extract_keywords(findings: Iterable[Finding], metadata: dict | None = None) -> list[dict]:
-    """Return sorted keyword records with occurrence counts and provenance."""
+def extract_keywords(
+    findings: Iterable[Finding],
+    metadata: dict | None = None,
+    max_keywords: int = 80,
+) -> list[dict]:
+    """Return sorted high-signal keyword records with occurrence counts and provenance."""
     counts: dict[str, int] = defaultdict(int)
     sources: dict[str, set[str]] = defaultdict(set)
     metadata = metadata or {}
@@ -64,11 +89,23 @@ def extract_keywords(findings: Iterable[Finding], metadata: dict | None = None) 
 
     _add(metadata.get("json_keys", []), "json", counts, sources)
     _add(metadata.get("js_paths", []), "javascript", counts, sources)
-    _add(metadata.get("sitemap_paths", []), "sitemap", counts, sources)
+    _add(list(metadata.get("sitemap_paths", []))[:60], "sitemap", counts, sources)
     _add([metadata["page_title"]] if metadata.get("page_title") else [], "page_title", counts, sources)
-    _add(metadata.get("link_text", []), "link_text", counts, sources)
+    _add(list(metadata.get("link_text", []))[:40], "link_text", counts, sources)
+
+    # Rank by API-signal sources first, then occurrence count, and cap to keep review focused
+    ranked = sorted(
+        counts.keys(),
+        key=lambda kw: (
+            1 if (sources[kw] & _HIGH_SIGNAL_SOURCES) else 0,
+            counts[kw],
+            kw,
+        ),
+        reverse=True,
+    )
+    selected = sorted(ranked[:max_keywords])
 
     return [
         {"keyword": keyword, "count": counts[keyword], "sources": sorted(sources[keyword])}
-        for keyword in sorted(counts)
+        for keyword in selected
     ]

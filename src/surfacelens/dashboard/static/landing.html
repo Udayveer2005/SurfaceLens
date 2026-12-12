@@ -189,10 +189,16 @@
       <a href="/docs" class="hover:text-white transition" target="_blank">API Docs</a>
     </div>
 
-    <!-- CTA -->
-    <a href="/dashboard" class="btn-primary px-5 py-2.5 rounded-xl text-sm font-semibold text-white">
-      Launch Scanner
-    </a>
+    <!-- CTA & Auth -->
+    <div class="flex items-center gap-3">
+      <div id="landingAuthLinks" class="hidden sm:flex items-center gap-3 text-sm font-medium">
+        <a href="/login" class="text-slate-300 hover:text-white px-3 py-2 transition">Sign In</a>
+        <a href="/signup" class="px-4 py-2 rounded-xl border border-slate-700 hover:border-indigo-500/50 text-slate-200 hover:text-white transition">Sign Up</a>
+      </div>
+      <a href="/dashboard" class="btn-primary px-5 py-2.5 rounded-xl text-sm font-semibold text-white">
+        Launch Scanner
+      </a>
+    </div>
   </div>
 </nav>
 
@@ -627,6 +633,22 @@
     });
   }, { threshold: 0.3 });
   observer.observe(statsSection);
+
+  (async function hydrateLandingAuth() {
+    try {
+      const resp = await fetch('/auth/me');
+      if (!resp.ok) return;
+      const data = await resp.json();
+      if (data && data.user) {
+        const container = document.getElementById('landingAuthLinks');
+        if (container) {
+          const safeName = String(data.user.name || data.user.email || 'Operator')
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+          container.innerHTML = `<a href="/account" class="text-xs text-slate-300 hover:text-white transition">Account: <strong class="text-indigo-300">${safeName}</strong></a>`;
+        }
+      }
+    } catch (_) {}
+  })();
 </script>
 </body>
 </html>

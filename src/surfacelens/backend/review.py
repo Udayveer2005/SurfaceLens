@@ -34,6 +34,11 @@ SMALL_WORDLIST = [
     "/api/internal",
     "/api/graphql",
     "/graphql",
+    "/wp-json",
+    "/wp-json/wp/v2/users",
+    "/wp-json/wp/v2/posts",
+    "/wp-json/wp/v2/pages",
+    "/wp-admin/admin-ajax.php",
     "/openapi.json",
     "/openapi.yaml",
     "/swagger.json",
@@ -96,17 +101,25 @@ def merge_wordlist(
     return merged
 
 
+_UTILITY_NO_EXPAND = {
+    "/health", "/healthz", "/ready", "/status", "/ping", "/live",
+    "/robots.txt", "/sitemap.xml", "/sitemap_index.xml",
+    "/openapi.json", "/openapi.yaml", "/swagger.json",
+}
+
+
 def build_deep_wordlist(
     merged: list[str],
     discovered_paths: list[str],
     spec_paths: list[str] | None = None,
 ) -> list[str]:
-    """Expand reviewed candidates with path, version, parent, and suffix variants.
+    """Expand reviewed candidates with direct paths first, then version/suffix variants.
 
     Priority order (front of list = tested first within max_requests):
     1. Spec-documented paths — verify what's supposed to be live
     2. JS-discovered full paths — verify or prune dead references
-    3. Expanded keyword variants — explore the unknown
+    3. Direct candidate paths from merged list (and /api/<kw> for bare keywords)
+    4. Expanded version and suffix variants (for non-utility paths)
     """
     suffixes = ("me", "all", "count", "export", "admin", "debug", "internal")
     # Filter out static files, images, stylesheets from discovered paths
@@ -122,42 +135,46 @@ def build_deep_wordlist(
     priority: list[str] = []
     if spec_paths:
         for p in spec_paths:
-            priority.append(p)
-            # If path has parameters like {id} or {user_id}, also test a concrete parameter sample
             if "{" in p:
                 concrete = re.sub(r"\{[^}]+\}", "1", p)
                 priority.append(concrete)
+            priority.append(p)
     priority.extend(clean_discovered)
 
     seeds = list(merged) + clean_discovered
+    direct: list[str] = []
     expanded: list[str] = []
     for seed in seeds:
         value = re.sub(r"[\x00-\x1f\x7f]", "", seed).strip().lower()
         if not value:
             continue
-        path = value if value.startswith("/") else f"/{value}"
+        is_explicit_path = value.startswith("/")
+        path = value if is_explicit_path else f"/{value}"
         parts = [part for part in path.split("/") if part]
         if not parts:
             continue
         base = "/" + "/".join(parts)
-        variants = {
-            base,
-            "/api/" + "/".join(parts),
-            "/api/v1/" + "/".join(parts),
-            "/api/v2/" + "/".join(parts),
-        }
-        for index in range(1, len(parts)):
-            variants.add("/" + "/".join(parts[:index]))
-        for suffix in suffixes:
-            variants.add(base.rstrip("/") + "/" + suffix)
-            if len(parts) >= 2 and parts[0] == "api" and parts[1].startswith("v"):
-                variants.add(base.rstrip("/") + "/" + suffix)
-        expanded.extend(variants)
+        direct.append(base)
+        if not is_explicit_path:
+            direct.append("/api/" + "/".join(parts))
 
-    # Deduplicate: priority paths first, then expanded
+        # Do not mutate static/spec/health utility files into /health/debug or /robots.txt/admin
+        if base in _UTILITY_NO_EXPAND or base.endswith((".txt", ".xml", ".json", ".yaml", ".yml", ".php")):
+            continue
+
+        if is_explicit_path:
+            expanded.append("/api/" + "/".join(parts) if not base.startswith("/api/") else base)
+        expanded.append("/api/v1/" + "/".join(parts))
+        expanded.append("/api/v2/" + "/".join(parts))
+        for index in range(1, len(parts)):
+            expanded.append("/" + "/".join(parts[:index]))
+        for suffix in suffixes:
+            expanded.append(base.rstrip("/") + "/" + suffix)
+
+    # Deduplicate: priority paths -> direct merged paths -> expanded mutations
     result: list[str] = []
     seen: set[str] = set()
-    for candidate in priority + expanded:
+    for candidate in priority + direct + expanded:
         if candidate not in seen:
             seen.add(candidate)
             result.append(candidate)

@@ -20,6 +20,7 @@ _SPEC_PATHS = (
     "/swagger.json",
     "/docs",
     "/api-docs",
+    "/wp-json",
 )
 
 
@@ -42,6 +43,9 @@ def recon(
     verify_ssl: bool = True,
     custom_headers: dict[str, str] | None = None,
     max_pages: int = 10,
+    enable_js: bool = True,
+    enable_crawler: bool = True,
+    max_scripts: int = 10,
 ) -> tuple[list[Finding], dict]:
     """Run passive-ish recon without bundled-wordlist enumeration."""
     host = urlsplit(base_url).netloc
@@ -58,10 +62,11 @@ def recon(
         "errors": [],
     }
     headers = custom_headers or {}
+    probe_timeout = min(timeout, 5.0)
 
     with httpx.Client(
         base_url=base_url,
-        timeout=timeout,
+        timeout=probe_timeout,
         follow_redirects=False,
         verify=verify_ssl,
         headers=headers,
@@ -85,26 +90,31 @@ def recon(
             # empty, successfully-reconnoitered surface.
             raise
 
-        for src in _SCRIPT_SRC_RE.findall(html):
-            script_url = urljoin(base_url, src)
-            parsed = urlsplit(script_url)
-            if parsed.netloc != host or not parsed.path.endswith(".js"):
-                continue
-            metadata["scripts"].append(script_url)
-            try:
-                script = client.get(script_url)
-                if script.status_code == 200:
-                    script_findings = extract(script.text, host=host, asset=host, js_url=script_url)
-                    findings.extend(script_findings)
-                    metadata.setdefault("js_paths", []).extend(f.path for f in script_findings if f.path)
-                    source_map = _SOURCE_MAP_RE.search(script.text)
-                    if source_map:
-                        map_url = urljoin(script_url, source_map.group(1))
-                        map_response = client.get(map_url)
-                        if map_response.status_code == 200:
-                            metadata["sourcemaps"].append(map_url)
-            except httpx.HTTPError as exc:
-                metadata["errors"].append(f"script {script_url}: {exc}")
+        if enable_js:
+            script_count = 0
+            for src in _SCRIPT_SRC_RE.findall(html):
+                if script_count >= max_scripts:
+                    break
+                script_url = urljoin(base_url, src)
+                parsed = urlsplit(script_url)
+                if parsed.netloc != host or not parsed.path.endswith(".js"):
+                    continue
+                script_count += 1
+                metadata["scripts"].append(script_url)
+                try:
+                    script = client.get(script_url)
+                    if script.status_code == 200:
+                        script_findings = extract(script.text, host=host, asset=host, js_url=script_url)
+                        findings.extend(script_findings)
+                        metadata.setdefault("js_paths", []).extend(f.path for f in script_findings if f.path)
+                        source_map = _SOURCE_MAP_RE.search(script.text)
+                        if source_map:
+                            map_url = urljoin(script_url, source_map.group(1))
+                            map_response = client.get(map_url)
+                            if map_response.status_code == 200:
+                                metadata["sourcemaps"].append(map_url)
+                except httpx.HTTPError as exc:
+                    metadata["errors"].append(f"script {script_url}: {exc}")
 
         for metadata_path in ("/robots.txt", "/sitemap.xml", "/sitemap_index.xml"):
             try:
@@ -122,9 +132,10 @@ def recon(
                         parsed = urlsplit(url)
                         if parsed.netloc == host:
                             path = normalize_path(parsed.path)
-                            metadata["sitemap_paths"].append(path)
-                            # Only record sitemap entries that look like APIs, never static files
                             path_lower = path.lower()
+                            if not path_lower.endswith((".xml", ".gz")):
+                                metadata["sitemap_paths"].append(path)
+                            # Only record sitemap entries that look like APIs, never static files
                             if not any(path_lower.endswith(ext) for ext in (
                                 ".webp", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico",
                                 ".css", ".js", ".pdf", ".xml", ".txt"
@@ -147,15 +158,16 @@ def recon(
             except httpx.HTTPError as exc:
                 metadata["errors"].append(f"{spec_path}: {exc}")
 
-    try:
-        findings.extend(crawl(
-            base_url,
-            max_pages=max_pages,
-            verify_ssl=verify_ssl,
-            custom_headers=headers,
-        ))
-    except Exception as exc:
-        metadata["errors"].append(f"crawler: {exc}")
+    if enable_crawler:
+        try:
+            findings.extend(crawl(
+                base_url,
+                max_pages=max_pages,
+                verify_ssl=verify_ssl,
+                custom_headers=headers,
+            ))
+        except Exception as exc:
+            metadata["errors"].append(f"crawler: {exc}")
 
     metadata["spec_detected"] = bool(metadata["spec_candidates"])
     return findings, metadata
@@ -167,10 +179,21 @@ def _page_title(html: str) -> str | None:
 
 
 def _link_texts(html: str) -> list[str]:
-    """Return visible text from homepage links for keyword extraction."""
-    return [re.sub(r"\s+", " ", text).strip() for text in re.findall(
-        r"<a\b[^>]*>(.*?)</a>", html, re.IGNORECASE | re.DOTALL
-    ) if re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", text)).strip()]
+    """Return short visible text labels from homepage links without embedded HTML tags."""
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for raw in re.findall(r"<a\b[^>]*>(.*?)</a>", html, re.IGNORECASE | re.DOTALL):
+        text = re.sub(r"<[^>]+>", " ", raw)
+        text = re.sub(r"\s+", " ", text).strip()
+        if not text or len(text) > 40 or len(text.split()) > 4:
+            continue
+        key = text.lower()
+        if key not in seen:
+            seen.add(key)
+            cleaned.append(text)
+        if len(cleaned) >= 40:
+            break
+    return cleaned
 
 
 def _json_keys(value: object) -> list[str]:

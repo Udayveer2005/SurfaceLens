@@ -68,7 +68,7 @@ backend REST API, web dashboard UI, tests.
 - Interactive Swagger documentation at `/docs`
 - Modern, responsive Dark-mode Web Dashboard at `/dashboard`
 - Interactive Donut and Collector Agreement Charts
-- All 167 project tests passing ✅
+- All 175 project tests passing ✅
 
 **Risk Prioritization & Scoring (Phase 6 DONE):**
 - Deterministic 0-100 exposure risk scoring engine (`src/surfacelens/risk/`)
@@ -88,7 +88,12 @@ backend REST API, web dashboard UI, tests.
 - Executive summary, risk score breakdown, endpoint inventory, and evidence detail
 - One-click "📄 Report" button in Web Dashboard and `/scans/{id}/report` endpoint
 
-Not built: graph database.
+**Evaluation, Regression & Demo (Phase 9 DONE):**
+- Automated ground-truth benchmark (`scripts/evaluate_ground_truth.py`) and end-to-end regression suite (`tests/integration/test_ground_truth_regression.py`)
+- Found vs. expected accuracy table (15/17 overall, 15/15 on GET/exclusion checks) and FP/FN analysis in `docs/evaluation.md`
+- 3-minute end-to-end walkthrough in `docs/demo.md`
+
+Not built: NetworkX graph database / graph view (optional).
 
 ## Testing
 - Answer key: docs/ground-truth.md. Compare results against it.
