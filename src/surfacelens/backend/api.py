@@ -13,7 +13,7 @@ from urllib.parse import urljoin, urlsplit
 from uuid import uuid4
 
 import httpx
-from fastapi import FastAPI, HTTPException, BackgroundTasks
+from fastapi import FastAPI, HTTPException, BackgroundTasks, Request, Response
 from fastapi.responses import JSONResponse, FileResponse, PlainTextResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -27,6 +27,14 @@ from surfacelens.discovery.recon import recon
 from surfacelens.models import Finding, Source
 from surfacelens.risk import RiskLevel, RiskScore
 from surfacelens.backend.database import init_db, save_scan, load_scan, list_scans as db_list_scans, delete_scan as db_delete_scan, save_findings, load_findings
+from surfacelens.backend.auth import (
+    SESSION_COOKIE_NAME,
+    SESSION_TTL_HOURS,
+    authenticate_user,
+    register_user,
+    resolve_session,
+    revoke_session,
+)
 from surfacelens.backend.report import generate_html_report
 
 # Regex to find <script src="..."> tags in HTML.
@@ -170,6 +178,30 @@ class DeepScanProgressResponse(BaseModel):
     progress: dict
 
 
+class SignupRequest(BaseModel):
+    name: str = Field(..., min_length=2, max_length=120)
+    email: str = Field(..., min_length=3, max_length=254)
+    password: str = Field(..., min_length=8, max_length=256)
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=254)
+    password: str = Field(..., min_length=1, max_length=256)
+    remember: bool = True
+
+
+class UserResponse(BaseModel):
+    user_id: str
+    name: str
+    email: str
+    created_at: str
+
+
+class AuthResponse(BaseModel):
+    user: UserResponse
+    token: str
+
+
 # SQLite persistence layer and in-memory caches
 init_db()
 scans_db = {}
@@ -225,6 +257,94 @@ def root():
     if landing_file.exists():
         return FileResponse(landing_file)
     return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/login", response_class=FileResponse)
+@app.get("/login/", response_class=FileResponse)
+def login_page():
+    """Login page."""
+    login_file = STATIC_DIR / "login.html"
+    if not login_file.exists():
+        raise HTTPException(status_code=404, detail="Login UI not found")
+    return FileResponse(login_file)
+
+
+@app.get("/signup", response_class=FileResponse)
+@app.get("/signup/", response_class=FileResponse)
+def signup_page():
+    """Sign up page."""
+    signup_file = STATIC_DIR / "signup.html"
+    if not signup_file.exists():
+        raise HTTPException(status_code=404, detail="Signup UI not found")
+    return FileResponse(signup_file)
+
+
+def _extract_session_token(request: Request) -> str | None:
+    cookie_token = request.cookies.get(SESSION_COOKIE_NAME)
+    if cookie_token:
+        return cookie_token
+    auth_header = request.headers.get("authorization", "")
+    if auth_header.lower().startswith("bearer "):
+        return auth_header[7:].strip() or None
+    return None
+
+
+@app.post("/auth/signup", response_model=AuthResponse, status_code=201)
+def auth_signup(payload: SignupRequest, response: Response):
+    """Create a new user account and set a session cookie."""
+    try:
+        user, token = register_user(payload.name, payload.email, payload.password)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FileExistsError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        samesite="lax",
+        max_age=SESSION_TTL_HOURS * 3600,
+    )
+    return AuthResponse(user=UserResponse(**user), token=token)
+
+
+@app.post("/auth/login", response_model=AuthResponse)
+def auth_login(payload: LoginRequest, response: Response):
+    """Authenticate an existing user and set a session cookie."""
+    result = authenticate_user(payload.email, payload.password, remember=payload.remember)
+    if result is None:
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+
+    user, token = result
+    max_age = (SESSION_TTL_HOURS if payload.remember else 12) * 3600
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        samesite="lax",
+        max_age=max_age,
+    )
+    return AuthResponse(user=UserResponse(**user), token=token)
+
+
+@app.post("/auth/logout")
+def auth_logout(request: Request, response: Response):
+    """Invalidate the active session and clear the session cookie."""
+    token = _extract_session_token(request)
+    revoke_session(token)
+    response.delete_cookie(key=SESSION_COOKIE_NAME)
+    return {"status": "logged_out"}
+
+
+@app.get("/auth/me")
+def auth_me(request: Request):
+    """Return the currently authenticated user, or 401."""
+    token = _extract_session_token(request)
+    user = resolve_session(token)
+    if user is None:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    return {"authenticated": True, "user": UserResponse(**user)}
 
 
 @app.get("/health")

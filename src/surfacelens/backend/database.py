@@ -114,6 +114,24 @@ def init_db(db_path: Path = DEFAULT_DB_PATH) -> Path:
                 FOREIGN KEY (scan_id) REFERENCES scans(scan_id) ON DELETE CASCADE
             )
         """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS users (
+                user_id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                email TEXT UNIQUE NOT NULL,
+                password_hash TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS sessions (
+                token TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+            )
+        """)
     return db_path
 
 
@@ -206,3 +224,102 @@ def load_findings(scan_id: str, db_path: Path = DEFAULT_DB_PATH) -> list | None:
         if row is None:
             return None
         return _deserialize_findings(row["data"], row["phase"])
+
+
+def create_user(
+    user_id: str,
+    name: str,
+    email: str,
+    password_hash: str,
+    created_at: str | None = None,
+    db_path: Path = DEFAULT_DB_PATH,
+) -> dict:
+    """Insert a new user record into SQLite and return the public user dict."""
+    ts = created_at or datetime.now(timezone.utc).isoformat()
+    norm_email = email.strip().lower()
+    with _connect(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO users (user_id, name, email, password_hash, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (user_id, name.strip(), norm_email, password_hash, ts),
+        )
+    return {
+        "user_id": user_id,
+        "name": name.strip(),
+        "email": norm_email,
+        "created_at": ts,
+    }
+
+
+def get_user_by_email(email: str, db_path: Path = DEFAULT_DB_PATH) -> dict | None:
+    """Fetch a user row (including password_hash) by email."""
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT user_id, name, email, password_hash, created_at FROM users WHERE email = ?",
+            (email.strip().lower(),),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def get_user_by_id(user_id: str, db_path: Path = DEFAULT_DB_PATH) -> dict | None:
+    """Fetch public user fields by user_id."""
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT user_id, name, email, created_at FROM users WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def create_session(
+    token: str,
+    user_id: str,
+    expires_at: str,
+    created_at: str | None = None,
+    db_path: Path = DEFAULT_DB_PATH,
+) -> None:
+    """Persist an authenticated session token in SQLite."""
+    ts = created_at or datetime.now(timezone.utc).isoformat()
+    with _connect(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO sessions (token, user_id, created_at, expires_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (token, user_id, ts, expires_at),
+        )
+
+
+def get_session_user(token: str, db_path: Path = DEFAULT_DB_PATH) -> dict | None:
+    """Look up a non-expired session and return the associated public user dict."""
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            """
+            SELECT u.user_id, u.name, u.email, u.created_at, s.expires_at
+            FROM sessions s
+            JOIN users u ON u.user_id = s.user_id
+            WHERE s.token = ?
+            """,
+            (token,),
+        ).fetchone()
+        if row is None:
+            return None
+        if row["expires_at"] <= now_iso:
+            conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
+            return None
+        return {
+            "user_id": row["user_id"],
+            "name": row["name"],
+            "email": row["email"],
+            "created_at": row["created_at"],
+        }
+
+
+def delete_session(token: str, db_path: Path = DEFAULT_DB_PATH) -> bool:
+    """Delete a session token. Returns True if a session existed."""
+    with _connect(db_path) as conn:
+        cursor = conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
+        return cursor.rowcount > 0
