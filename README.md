@@ -5,7 +5,7 @@ API endpoint discovery and shadow API detection tool.
 ## Overview
 SurfaceLens discovers API endpoints on an authorized target, compares them with official documentation (OpenAPI), and flags suspicious ones (shadow, legacy, drifted) with evidence.
 
-**Status**: Early development - discovery collectors are working, correlation/classification stages not yet built.
+**Status**: MVP complete — Two-phase discovery (Recon + Deep Scan), OpenAPI correlation, explainable exposure risk scoring, SQLite persistence, executive HTML reporting, and Web Dashboard are working and verified against ground truth.
 
 ## Features
 
@@ -47,9 +47,24 @@ SurfaceLens discovers API endpoints on an authorized target, compares them with 
    - Asynchronous scan execution via REST endpoints (`/scans`)
    - Interactive OpenAPI documentation at `http://localhost:8080/docs`
 
-### Pipeline Stages (❌ Not Built Yet)
-- Risk scoring (numeric 1-10 formula)
-- Graph database visualization
+### Risk Prioritization, Persistence & Reporting (✅ Working)
+7. **Explainable Exposure Risk Scoring** - Deterministic 0–100 exposure score
+   - Classifies exposure as CRITICAL, HIGH, MEDIUM, LOW, or INFO
+   - Attaches human-readable contributing reasons (e.g., undocumented, sensitive path, 401 auth damping, benign utility damping)
+8. **SQLite Persistence & Executive HTML Reports**
+   - Persists scan history, review wordlists, and findings across restarts (`surfacelens.db`)
+   - One-click self-contained printable HTML security report (`/scans/{scan_id}/report`)
+
+### Pipeline Architecture
+```text
+Target + Optional OpenAPI Spec
+  └─► Phase 1 Recon (HTTP / JS Extractor / Playwright Crawler)
+        └─► Human Keyword & Wordlist Review
+              └─► Phase 2 Bounded Deep Scan (Catch-all & Dead-JS Pruning)
+                    └─► Normalization & OpenAPI Correlation (ALIGNED/SHADOW/LEGACY/DRIFT/GAP)
+                          └─► Explainable Exposure Risk Scoring (0–100 + Reasons)
+                                └─► SQLite Persistence + Web Dashboard + HTML Report
+```
 
 ## Quick Start
 
@@ -101,9 +116,13 @@ LEGACY                    GET    /api/v1/users       (sources: 1, status: 200)
 DOCUMENTED_NOT_OBSERVED   GET    /api/reports        (sources: 0, status: None)
 ```
 
-### Run Tests
+### Run Ground-Truth Evaluation
 ```bash
-pytest -v
+# Run full pipeline evaluation against docs/ground-truth.md
+python scripts/evaluate_ground_truth.py
+
+# Run all unit + integration tests
+pytest tests/unit tests/integration -v
 ```
 
 ## Project Structure
@@ -132,9 +151,12 @@ surfacelens/
 ## Documentation
 - [Project Context](docs/PROJECT_CONTEXT.md) - Read this first! Team rules, ownership, decisions
 - [Ground Truth](docs/ground-truth.md) - Expected results for test target
+- [Evaluation & Accuracy](docs/evaluation.md) - Ground-truth benchmark table and FP/FN analysis
+- [Demo Script](docs/demo.md) - End-to-end 3-minute walkthrough
 - [Crawler Guide](docs/crawler.md) - Playwright crawler documentation
 - [Correlation & Classification](docs/correlation.md) - How endpoints are classified
 - [Backend API Guide](docs/backend-api.md) - REST API documentation and examples
+- [Testing Guide](docs/TESTING_GUIDE.md) - Unit, integration, and dashboard test instructions
 
 ## Endpoint Categories
 
@@ -157,20 +179,17 @@ SurfaceLens classifies discovered endpoints into:
 
 ### What Works
 - ✅ Discover endpoints via HTTP probe, JS extraction, and browser crawling
-- ✅ Parse OpenAPI specifications
-- ✅ Correlate findings from multiple sources
-- ✅ Classify endpoints as ALIGNED, SHADOW, LEGACY, or DRIFT
-- ✅ Return standardized Finding and CorrelatedFinding objects
-- ✅ Validate against Docker test target
-- ✅ Extract versions from paths (v1, v2, etc.)
-- ✅ Keep evidence on all findings
-- ✅ All 67 tests passing
+- ✅ Parse OpenAPI specifications (YAML and JSON)
+- ✅ Correlate findings from multiple sources with granular verification confidence
+- ✅ Classify endpoints as ALIGNED, SHADOW, LEGACY, DRIFT, or DOCUMENTED_NOT_OBSERVED
+- ✅ Deterministic 0–100 exposure risk scoring with plain-language reasons
+- ✅ SQLite scan persistence across backend restarts
+- ✅ Dark-mode Web Dashboard (`/dashboard`) and Executive HTML Report export (`/scans/{id}/report`)
+- ✅ Automated ground-truth evaluation (`scripts/evaluate_ground_truth.py`) and 175 passing tests
 
-### What Doesn't Work Yet
-- ❌ Risk scoring (numeric scores per endpoint)
-- ❌ Persistence/storage
-- ❌ Backend API
-- ❌ Dashboard/UI
+### Optional Future Enhancements
+- ⏭️ NetworkX graph visualization (`src/surfacelens/graph/`)
+- ⏭️ Multi-method (`POST`/`DELETE`) safe probing or `OPTIONS`/`Allow` inspection
 
 ## Collector Comparison
 

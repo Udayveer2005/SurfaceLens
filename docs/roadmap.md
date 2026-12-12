@@ -88,12 +88,12 @@ Next: Playwright crawler, then hand-off of fixtures to M2 and M3.
 - [ ] Graph view
 - [x] HTML or PDF report with evidence for each finding
 
-## Phase 9: Testing and evaluation (everyone)
-- [ ] Regression tests running against the Docker target
-- [ ] Accuracy table: found vs expected, from ground-truth.md
-- [ ] False-positive and false-negative analysis, with explanations
-- [ ] End-to-end demo script
-- [ ] Final documentation: architecture, data model, discovery, correlation, testing
+## Phase 9: Testing and evaluation (DONE)
+- [x] Regression tests running against the Docker target
+- [x] Accuracy table: found vs expected, from ground-truth.md
+- [x] False-positive and false-negative analysis, with explanations
+- [x] End-to-end demo script
+- [x] Final documentation: architecture, data model, discovery, correlation, testing
 
 ---
 
