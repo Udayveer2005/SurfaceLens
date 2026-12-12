@@ -64,3 +64,14 @@ def test_extract_keywords_caps_noisy_link_text_and_skips_bogus_plurals():
     assert "billing" in kws
     assert "applieds" not in kws
     assert "applys" not in kws
+
+
+def test_extract_keywords_fixes_y_plurals_and_drops_numbered_sitemap_tokens():
+    records = extract_keywords([], {"json_keys": ["university", "technology", "sitemap1", "sitemap9"]})
+    kws = {r["keyword"] for r in records}
+    assert "university" in kws
+    assert "universities" in kws
+    assert "universitys" not in kws
+    assert "technologys" not in kws
+    assert "sitemap1" not in kws
+    assert "sitemap9" not in kws

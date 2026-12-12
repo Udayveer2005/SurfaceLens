@@ -292,7 +292,14 @@ API_WORDLIST: list[str] = [
     "/api/restore",
     "/api/migration",
 
-    # Common framework-specific
+    # Common framework-specific & CMS APIs
+    "/wp-json",
+    "/wp-json/wp/v2/users",
+    "/wp-json/wp/v2/posts",
+    "/wp-json/wp/v2/pages",
+    "/wp-json/wp/v2/types",
+    "/wp-admin/admin-ajax.php",
+    "/xmlrpc.php",
     "/api/strapi",
     "/api/next",
     "/api/nuxt",

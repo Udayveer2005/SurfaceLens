@@ -22,8 +22,9 @@ _STOP_WORDS = {
     "footer", "header", "sidebar", "close", "open", "skip", "main", "top",
     "apply", "applied", "now", "here", "for", "with", "this", "that", "your", "our",
     "in", "at", "by", "or", "is", "are", "be", "was", "has", "have",
+    "txt", "index", "robot", "robots", "sitemap", "sitemaps", "news", "blog",
 }
-_HASH_RE = re.compile(r"^(?:[a-f0-9]{8,}|[a-z0-9]*\d[a-z0-9]*\d[a-z0-9]*)$", re.IGNORECASE)
+_HASH_RE = re.compile(r"^(?:[a-f0-9]{8,}|[a-z0-9]*\d[a-z0-9]*)$", re.IGNORECASE)
 _CAMEL_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 _TOKEN_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9]*")
 _NON_NOUN_SUFFIXES = ("ed", "ing", "ly", "ful", "less", "ous", "ive", "able", "ible")
@@ -45,6 +46,8 @@ def _singular_plural(token: str) -> set[str]:
         return forms
     if token.endswith("ies") and len(token) > 3:
         forms.add(token[:-3] + "y")
+    elif token.endswith("y") and len(token) > 3 and token[-2] not in "aeiou":
+        forms.add(token[:-1] + "ies")
     elif token.endswith(("s", "x", "z", "ch", "sh")) and not token.endswith(("ss", "us", "is")):
         forms.add(token[:-1] if token.endswith("s") else token)
     elif not token.endswith("s"):

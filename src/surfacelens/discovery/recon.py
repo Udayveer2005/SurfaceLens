@@ -20,6 +20,7 @@ _SPEC_PATHS = (
     "/swagger.json",
     "/docs",
     "/api-docs",
+    "/wp-json",
 )
 
 
@@ -131,9 +132,10 @@ def recon(
                         parsed = urlsplit(url)
                         if parsed.netloc == host:
                             path = normalize_path(parsed.path)
-                            metadata["sitemap_paths"].append(path)
-                            # Only record sitemap entries that look like APIs, never static files
                             path_lower = path.lower()
+                            if not path_lower.endswith((".xml", ".gz")):
+                                metadata["sitemap_paths"].append(path)
+                            # Only record sitemap entries that look like APIs, never static files
                             if not any(path_lower.endswith(ext) for ext in (
                                 ".webp", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico",
                                 ".css", ".js", ".pdf", ".xml", ".txt"

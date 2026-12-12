@@ -48,6 +48,15 @@ def test_build_deep_wordlist_adds_mutations():
     assert "/api/v2" in wordlist
 
 
+def test_build_deep_wordlist_prioritizes_direct_paths_and_skips_utility_mutations():
+    wordlist = build_deep_wordlist(["/health", "/robots.txt", "/api/users", "/wp-json"], [])
+    assert "/wp-json" in wordlist
+    # Direct API paths must come before any suffix mutations
+    assert wordlist.index("/wp-json") < wordlist.index("/api/users/export")
+    assert "/health/debug" not in wordlist
+    assert "/robots.txt/admin" not in wordlist
+
+
 def test_estimate_scan_uses_delay():
     assert estimate_scan(10, 0.5) == {
         "candidate_count": 10,
