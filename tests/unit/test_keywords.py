@@ -50,3 +50,17 @@ def test_extract_keywords_is_sorted_and_deterministic():
     records = extract_keywords([], {"json_keys": ["zeta", "alpha", "zeta"]})
     assert [record["keyword"] for record in records] == sorted(record["keyword"] for record in records)
     assert [record["keyword"] for record in records] == ["alpha", "alphas", "zeta", "zetas"]
+
+
+def test_extract_keywords_caps_noisy_link_text_and_skips_bogus_plurals():
+    noisy_links = [f"Department Topic{i} Overview" for i in range(150)]
+    records = extract_keywords(
+        [Finding(asset="example.test", host="example.test", path="/api/billing", source=Source.HTTP, status=200)],
+        {"link_text": ["Applied Engineering", "Apply Online", *noisy_links]},
+        max_keywords=20,
+    )
+    kws = {r["keyword"] for r in records}
+    assert len(records) <= 20
+    assert "billing" in kws
+    assert "applieds" not in kws
+    assert "applys" not in kws

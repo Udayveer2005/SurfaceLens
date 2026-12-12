@@ -259,6 +259,15 @@ def _hydrate_db():
         for s in db_list_scans(limit=1000):
             sid = s.get("scan_id")
             if sid:
+                status_val = s.get("status").value if hasattr(s.get("status"), "value") else s.get("status")
+                if status_val in ("running", "pending"):
+                    s["status"] = ScanStatus.FAILED
+                    s["error"] = "Scan interrupted by server restart"
+                    s["completed_at"] = datetime.now(timezone.utc)
+                    try:
+                        save_scan(sid, s)
+                    except Exception:
+                        pass
                 scans_db[sid] = s
                 f_list = load_findings(sid)
                 if f_list is not None:
@@ -658,13 +667,27 @@ def run_scan(scan_id: str, request: ScanRequest):
     scan = scans_db[scan_id]
     try:
         scan["status"] = ScanStatus.RUNNING
+        collectors_set = {c.lower() for c in (request.collectors or ["recon"])}
+        enable_crawler = "crawler" in collectors_set or "recon" in collectors_set
+        enable_js = "js_extractor" in collectors_set or "recon" in collectors_set
         findings, metadata = recon(
             request.target_url,
             timeout=8.0,
             verify_ssl=request.verify_ssl,
             custom_headers=request.custom_headers or {},
             max_pages=request.max_pages,
+            enable_js=enable_js,
+            enable_crawler=enable_crawler,
         )
+        if scan.get("stop_requested"):
+            scan.update({
+                "status": ScanStatus.STOPPED,
+                "phase": "recon",
+                "completed_at": datetime.now(timezone.utc),
+                "total_findings": len(findings),
+                "recon_metadata": metadata,
+            })
+            return
         findings_db[scan_id] = findings
         scan["keywords"] = extract_keywords(findings, metadata)
         scan.update({
@@ -836,11 +859,14 @@ def start_deep_scan(scan_id: str, request: DeepScanRequest, background_tasks: Ba
 
 @app.post("/scans/{scan_id}/stop", response_model=ScanResponse)
 def stop_deep_scan(scan_id: str, request: Request):
-    """Request a running deep scan to stop at its next safe boundary."""
+    """Request a running scan to stop at its next safe boundary."""
     scan = _get_owned_scan(scan_id, request)
-    if scan["phase"] != "deep" or scan["status"] != ScanStatus.RUNNING:
-        raise HTTPException(status_code=409, detail="No deep scan is running")
+    if scan["status"] not in (ScanStatus.RUNNING, ScanStatus.PENDING):
+        raise HTTPException(status_code=409, detail="No scan is running")
     scan["stop_requested"] = True
+    if scan.get("phase") == "recon":
+        scan["status"] = ScanStatus.STOPPED
+        scan["completed_at"] = datetime.now(timezone.utc)
     try:
         save_scan(scan_id, scan)
     except Exception:

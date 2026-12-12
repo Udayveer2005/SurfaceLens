@@ -179,7 +179,10 @@
                 <p id="scanProgressMsg" class="text-xs text-indigo-200/80 mt-0.5">Running collectors — HTTP probe, JS extraction, browser crawl...</p>
               </div>
             </div>
-            <span class="text-xs font-mono px-2 py-1 rounded bg-indigo-900/60 text-indigo-300 border border-indigo-500/30" id="currentScanIdBadge">ID: --</span>
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-mono px-2 py-1 rounded bg-indigo-900/60 text-indigo-300 border border-indigo-500/30" id="currentScanIdBadge">ID: --</span>
+              <button onclick="cancelReconScan()" class="px-2.5 py-1 text-xs font-semibold rounded-lg bg-rose-600/80 hover:bg-rose-500 text-white transition">Stop</button>
+            </div>
           </div>
         </div>
 
@@ -1103,10 +1106,18 @@
     pollDeepProgress();
   }
 
+  async function cancelReconScan() {
+    if (!currentScanId) return;
+    await fetch(`/scans/${currentScanId}/stop`, { method: 'POST' });
+    if (scanPollTimer) clearInterval(scanPollTimer);
+    document.getElementById('scanningBanner').classList.add('hidden');
+    await loadScans();
+  }
+
   async function stopDeepScan() {
     if (!currentScanId) return;
     await fetch(`/scans/${currentScanId}/stop`, { method: 'POST' });
-    document.getElementById('reviewSubmitStatus').textContent = 'Stop requested; finishing the current request.';
+    document.getElementById('reviewSubmitStatus').textContent = 'Stop requested; finishing the current wave.';
   }
 
   function pollDeepProgress() {
@@ -1128,7 +1139,11 @@
         document.getElementById('startDeepButton').disabled = false;
         document.getElementById('downloadWordlistButton').href = `/scans/${currentScanId}/wordlist`;
         document.getElementById('downloadWordlistButton').classList.remove('hidden');
-        document.getElementById('reviewSubmitStatus').textContent = `Deep scan ${data.scan.status}.`;
+        const bailout = progress.bailout_reason ? ` — ${progress.bailout_reason}` : '';
+        document.getElementById('reviewSubmitStatus').textContent = `Deep scan ${data.scan.status}${bailout}`;
+        const existing = allScans.find(s => s.scan_id === currentScanId);
+        if (existing) Object.assign(existing, data.scan);
+        renderSidebar(allScans);
         if (data.scan.status === 'completed' || data.scan.status === 'stopped') {
           await fetchScanResults(currentScanId);
         }
@@ -1553,6 +1568,9 @@
           clearInterval(scanPollTimer);
           document.getElementById('scanningBanner').classList.add('hidden');
           await fetchReconResults(scanId);
+        } else if (scan.status === 'stopped') {
+          clearInterval(scanPollTimer);
+          document.getElementById('scanningBanner').classList.add('hidden');
         } else if (scan.status === 'failed') {
           clearInterval(scanPollTimer);
           document.getElementById('scanningBanner').classList.add('hidden');
