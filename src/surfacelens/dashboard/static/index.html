@@ -63,13 +63,18 @@
 
   <!-- ===== SIDEBAR: Scan History ===== -->
   <aside id="sidebar" class="glass-card border-r border-surface-border flex flex-col flex-shrink-0 overflow-hidden">
-    <div class="p-3 border-b border-surface-border flex items-center justify-between">
+    <div class="p-3 border-b border-surface-border flex items-center justify-between gap-2">
       <span class="text-xs font-semibold text-slate-300 uppercase tracking-wider">Scan History</span>
-      <button onclick="toggleSidebar()" class="text-slate-500 hover:text-white p-1 rounded" title="Collapse">
-        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 19l-7-7 7-7m8 14l-7-7 7-7"/>
-        </svg>
-      </button>
+      <div class="flex items-center gap-1">
+        <button id="clearHistoryBtn" onclick="clearAllScans()" title="Clear all scan history" class="hidden px-2 py-1 text-[10px] font-semibold rounded text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 transition">
+          Clear all
+        </button>
+        <button onclick="toggleSidebar()" class="text-slate-500 hover:text-white p-1 rounded" title="Collapse">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 19l-7-7 7-7m8 14l-7-7 7-7"/>
+          </svg>
+        </button>
+      </div>
     </div>
     <div id="sidebarScanList" class="flex-1 overflow-y-auto p-2 space-y-1">
       <p class="text-[11px] text-slate-600 text-center mt-4">No scans yet</p>
@@ -217,7 +222,18 @@
               </div>
               <input id="keywordSearch" oninput="filterKeywords()" placeholder="Filter keywords..." class="w-full md:w-52 bg-slate-900 border border-surface-border rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500">
             </div>
-            <div id="keywordList" class="max-h-64 overflow-y-auto rounded-xl border border-surface-border bg-slate-950/50 divide-y divide-surface-border">
+            <div class="flex items-center justify-between px-3 py-2 rounded-t-xl border border-b-0 border-surface-border bg-slate-900/70 text-xs">
+              <label class="inline-flex items-center gap-2.5 cursor-pointer select-none text-slate-300 font-medium">
+                <input id="selectAllKeywordsCheckbox" type="checkbox" onchange="selectAllKeywords(this.checked)" class="rounded border-slate-700 text-indigo-600 focus:ring-0">
+                <span>Select all visible</span>
+                <span id="keywordSelectedCount" class="text-[11px] font-mono text-slate-500">(0 / 0)</span>
+              </label>
+              <div class="flex items-center gap-2">
+                <button type="button" onclick="selectAllKeywords(true)" class="px-2 py-1 text-[11px] font-semibold rounded bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 transition">Select all</button>
+                <button type="button" onclick="selectAllKeywords(false)" class="px-2 py-1 text-[11px] font-semibold rounded bg-slate-800 hover:bg-slate-700 text-slate-300 transition">Deselect all</button>
+              </div>
+            </div>
+            <div id="keywordList" class="max-h-64 overflow-y-auto rounded-b-xl border border-surface-border bg-slate-950/50 divide-y divide-surface-border">
               <p class="p-4 text-xs text-slate-500">Loading keywords...</p>
             </div>
             <div class="mt-4 grid grid-cols-1 lg:grid-cols-3 gap-4">
@@ -680,19 +696,50 @@
       if (!resp.ok) return;
       const data = await resp.json();
       if (data && data.user) {
-        const name = escapeHtml(data.user.name || data.user.email || 'Operator');
+        const u = data.user;
+        const name = escapeHtml(u.name || u.email || 'Operator');
         const initial = name.charAt(0).toUpperCase();
+        const isAdmin = u.role === 'admin';
         area.innerHTML = `
-          <div class="hidden sm:flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-900/80 border border-slate-800" title="${escapeHtml(data.user.email || '')}">
+          <a href="/account" class="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900/80 hover:bg-slate-800 border border-slate-800 hover:border-indigo-500/40 transition" title="Account settings &amp; admin console">
             <span class="w-5 h-5 rounded-full bg-indigo-600/80 text-white text-[10px] font-bold flex items-center justify-center">${initial}</span>
-            <span class="text-[11px] font-medium text-slate-200 max-w-[100px] truncate">${name}</span>
-          </div>
+            <span class="hidden sm:inline text-[11px] font-medium text-slate-200 max-w-[110px] truncate">${name}</span>
+            ${isAdmin ? '<span class="hidden md:inline px-1.5 py-0.2 text-[9px] font-bold uppercase rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">Admin</span>' : ''}
+          </a>
           <button onclick="logoutUser()" class="px-2.5 py-1.5 text-[11px] font-semibold rounded-lg text-slate-400 hover:text-rose-300 hover:bg-slate-800 transition" title="Sign out">
             Sign Out
           </button>
         `;
+        applyUserPreferences(u.preferences || {});
       }
     } catch (_) {}
+  }
+
+  function applyUserPreferences(prefs) {
+    if (!prefs || typeof prefs !== 'object') return;
+    if (prefs.default_allowlist) {
+      const el = document.getElementById('scanAllowlist');
+      if (el && !el.value) el.value = prefs.default_allowlist;
+    }
+    if (prefs.default_max_pages) {
+      const mp = document.getElementById('maxPages');
+      const lbl = document.getElementById('maxPagesLabel');
+      const clamped = Math.max(1, Math.min(50, Number(prefs.default_max_pages) || 10));
+      if (mp) mp.value = String(clamped);
+      if (lbl) lbl.textContent = String(clamped);
+    }
+    if (prefs.default_bundled_list) {
+      const bl = document.getElementById('bundledList');
+      if (bl) bl.value = prefs.default_bundled_list;
+    }
+    if (prefs.default_max_requests) {
+      const mr = document.getElementById('deepMaxRequests');
+      if (mr) mr.value = String(prefs.default_max_requests);
+    }
+    if (prefs.default_delay !== undefined && prefs.default_delay !== null) {
+      const dl = document.getElementById('deepDelay');
+      if (dl) dl.value = String(prefs.default_delay);
+    }
   }
 
   async function logoutUser() {
@@ -718,6 +765,10 @@
 
   function renderSidebar(scans) {
     const list = document.getElementById('sidebarScanList');
+    const clearBtn = document.getElementById('clearHistoryBtn');
+    if (clearBtn) {
+      clearBtn.classList.toggle('hidden', !scans || scans.length === 0);
+    }
     if (!scans || scans.length === 0) {
       list.innerHTML = '<p class="text-[11px] text-slate-600 text-center mt-4 px-2">No scans yet. Click New Scan below.</p>';
       return;
@@ -758,6 +809,18 @@
       allFindings = [];
       showEmptyState();
     }
+    renderSidebar(allScans);
+  }
+
+  async function clearAllScans() {
+    if (!allScans.length) return;
+    if (!confirm(`Clear all ${allScans.length} scan(s) and their findings from your history?`)) return;
+    const response = await fetch('/scans', { method: 'DELETE' });
+    if (!response.ok) { alert('Could not clear scan history.'); return; }
+    allScans = [];
+    currentScanId = null;
+    allFindings = [];
+    showEmptyState();
     renderSidebar(allScans);
   }
 
@@ -921,6 +984,7 @@
     const query = (document.getElementById('keywordSearch').value || '').toLowerCase().trim();
     const visible = reviewKeywords.filter(item => !query || item.keyword.includes(query));
     const list = document.getElementById('keywordList');
+    updateKeywordSelectionUI(visible);
     if (!visible.length) {
       list.innerHTML = '<p class="p-4 text-xs text-slate-500">No keyword candidates match this filter.</p>';
       return;
@@ -928,11 +992,36 @@
     list.innerHTML = visible.map((item, index) => `<label class="flex items-center gap-3 p-3 hover:bg-slate-900 cursor-pointer"><input type="checkbox" data-keyword="${escapeHtml(item.keyword)}" ${item.approved ? 'checked' : ''} onchange="setKeywordApproval('${escapeHtml(item.keyword)}', this.checked)" class="rounded border-slate-700 text-indigo-600 focus:ring-0"><span class="font-mono text-xs text-slate-200 flex-1">${escapeHtml(item.keyword)}</span><span class="text-[10px] text-slate-500">${escapeHtml((item.sources || []).join(', '))}</span><span class="text-xs font-mono text-cyan-300">${item.count}</span></label>`).join('');
   }
 
+  function updateKeywordSelectionUI(visibleList) {
+    const query = (document.getElementById('keywordSearch').value || '').toLowerCase().trim();
+    const visible = visibleList || reviewKeywords.filter(item => !query || item.keyword.includes(query));
+    const master = document.getElementById('selectAllKeywordsCheckbox');
+    const countLabel = document.getElementById('keywordSelectedCount');
+    const approvedTotal = reviewKeywords.filter(item => item.approved).length;
+    if (countLabel) {
+      countLabel.textContent = `(${approvedTotal} / ${reviewKeywords.length})`;
+    }
+    if (master) {
+      const visibleApproved = visible.filter(item => item.approved).length;
+      master.checked = visible.length > 0 && visibleApproved === visible.length;
+      master.indeterminate = visibleApproved > 0 && visibleApproved < visible.length;
+    }
+  }
+
+  function selectAllKeywords(approved) {
+    const query = (document.getElementById('keywordSearch').value || '').toLowerCase().trim();
+    const visible = reviewKeywords.filter(item => !query || item.keyword.includes(query));
+    visible.forEach(item => { item.approved = Boolean(approved); });
+    renderKeywords();
+    refreshReviewEstimate();
+  }
+
   function filterKeywords() { renderKeywords(); }
 
   function setKeywordApproval(keyword, approved) {
     const item = reviewKeywords.find(candidate => candidate.keyword === keyword);
     if (item) item.approved = approved;
+    updateKeywordSelectionUI();
     refreshReviewEstimate();
   }
 

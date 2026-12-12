@@ -134,3 +134,101 @@ def revoke_session(token: str | None, db_path: Path | None = None) -> bool:
     if not token:
         return False
     return database.delete_session(token, db_path=db_path or database.DEFAULT_DB_PATH)
+
+
+def update_profile(
+    user_id: str,
+    name: str,
+    email: str,
+    db_path: Path | None = None,
+) -> dict:
+    """Update a user's display name and email."""
+    target_db = db_path or database.DEFAULT_DB_PATH
+    clean_name = name.strip()
+    clean_email = email.strip().lower()
+    if len(clean_name) < 2:
+        raise ValueError("Full name must be at least 2 characters")
+    if not _EMAIL_RE.match(clean_email):
+        raise ValueError("Enter a valid email address")
+
+    existing = database.get_user_by_email(clean_email, db_path=target_db)
+    if existing and existing["user_id"] != user_id:
+        raise FileExistsError("An account with this email already exists")
+
+    updated = database.update_user_profile(user_id, clean_name, clean_email, db_path=target_db)
+    if updated is None:
+        raise ValueError("User not found")
+    return updated
+
+
+def change_password(
+    user_id: str,
+    current_password: str,
+    new_password: str,
+    db_path: Path | None = None,
+) -> None:
+    """Verify current_password and update the user's stored password hash."""
+    target_db = db_path or database.DEFAULT_DB_PATH
+    user_row = database.get_user_with_hash_by_id(user_id, db_path=target_db)
+    if not user_row or not verify_password(current_password, user_row["password_hash"]):
+        raise PermissionError("Current password is incorrect")
+    if len(new_password) < 8:
+        raise ValueError("New password must be at least 8 characters")
+    if new_password == current_password:
+        raise ValueError("New password must differ from current password")
+
+    database.update_user_password(user_id, hash_password(new_password), db_path=target_db)
+
+
+def save_preferences(
+    user_id: str,
+    preferences: dict,
+    db_path: Path | None = None,
+) -> dict:
+    """Validate and save scan default preferences for a user."""
+    target_db = db_path or database.DEFAULT_DB_PATH
+    bundled = preferences.get("default_bundled_list", "small")
+    if bundled not in ("small", "api"):
+        bundled = "small"
+
+    try:
+        max_requests = max(50, min(10000, int(preferences.get("default_max_requests", 300))))
+    except (TypeError, ValueError):
+        max_requests = 300
+
+    try:
+        delay = max(0.0, min(5.0, float(preferences.get("default_delay", 0.25))))
+    except (TypeError, ValueError):
+        delay = 0.25
+
+    try:
+        max_pages = max(1, min(100, int(preferences.get("default_max_pages", 10))))
+    except (TypeError, ValueError):
+        max_pages = 10
+
+    allowlist = str(preferences.get("default_allowlist", "")).strip()
+
+    cleaned = {
+        "default_allowlist": allowlist,
+        "default_bundled_list": bundled,
+        "default_max_requests": max_requests,
+        "default_delay": delay,
+        "default_max_pages": max_pages,
+    }
+    updated = database.update_user_preferences(user_id, cleaned, db_path=target_db)
+    if updated is None:
+        raise ValueError("User not found")
+    return updated
+
+
+def remove_account(
+    user_id: str,
+    password: str,
+    db_path: Path | None = None,
+) -> list[str]:
+    """Verify password and permanently delete user, sessions, and owned scans."""
+    target_db = db_path or database.DEFAULT_DB_PATH
+    user_row = database.get_user_with_hash_by_id(user_id, db_path=target_db)
+    if not user_row or not verify_password(password, user_row["password_hash"]):
+        raise PermissionError("Password is incorrect")
+    return database.delete_user_account(user_id, db_path=target_db)

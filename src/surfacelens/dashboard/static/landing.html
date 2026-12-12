@@ -644,7 +644,7 @@
         if (container) {
           const safeName = String(data.user.name || data.user.email || 'Operator')
             .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-          container.innerHTML = `<span class="text-xs text-slate-400">Signed in as <strong class="text-slate-200">${safeName}</strong></span>`;
+          container.innerHTML = `<a href="/account" class="text-xs text-slate-300 hover:text-white transition">Account: <strong class="text-indigo-300">${safeName}</strong></a>`;
         }
       }
     } catch (_) {}
